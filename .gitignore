@@ -1,24 +1,244 @@
-# Compiled class file
+
+# ============================================================
+# Operating Systems
+# ============================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.directory
+
+# ============================================================
+# IDEs and Editors
+# ============================================================
+
+# Visual Studio Code
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# JetBrains
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Vim / Emacs
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# ============================================================
+# Python
+# ============================================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.hypothesis/
+.pytype/
+.mypy_cache/
+.dmypy.json
+.pyre/
+.ruff_cache/
+
+# Python tooling
+.python-version
+poetry.toml
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ============================================================
+# Node.js / JavaScript / TypeScript
+# ============================================================
+
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state.yml
+
+# Build outputs
+dist/
+.next/
+.nuxt/
+.output/
+.svelte-kit/
+.angular/
+coverage/
+*.tsbuildinfo
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# ============================================================
+# Java / JVM / Kotlin / Gradle
+# ============================================================
+
 *.class
-
-# Log file
-*.log
-
-# BlueJ files
-*.ctxt
-
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
 *.jar
 *.war
-*.nar
 *.ear
-*.zip
-*.tar.gz
-*.rar
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
-hs_err_pid*
-replay_pid*
+# Maven
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+release.properties
+
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Kotlin
+.kotlin/
+
+# ============================================================
+# Go
+# ============================================================
+
+vendor/
+*.test
+*.out
+coverage.txt
+
+# ============================================================
+# Rust
+# ============================================================
+
+target/
+Cargo.lock
+
+# ============================================================
+# .NET
+# ============================================================
+
+bin/
+obj/
+*.user
+*.suo
+*.cache
+packages/
+TestResults/
+
+# ============================================================
+# Docker / Containers
+# ============================================================
+
+*.log
+docker-compose.override.yml
+compose.override.yaml
+
+# ============================================================
+# Environment and secrets
+# ============================================================
+
+.env
+.env.*
+!.env.example
+!.env.sample
+
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# ============================================================
+# Local application data
+# ============================================================
+
+data/
+storage/
+tmp/
+temp/
+.cache/
+.local/
+
+# ============================================================
+# Logs and runtime artifacts
+# ============================================================
+
+logs/
+*.log
+*.pid
+*.pid.lock
+
+# ============================================================
+# Generated documentation
+# ============================================================
+
+site/
+public/build/
+
+# ============================================================
+# Temporary files
+# ============================================================
+
+*.tmp
+*.bak
+*.old
+*.orig
+*.rej
