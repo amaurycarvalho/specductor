@@ -34,6 +34,7 @@ Normative behavior lives in OpenSpec specifications; this map only routes docume
 | Data retention and recovery | `docs/misc/data-retention-and-recovery.md` | Retention classes, backup/recovery objectives, and the recovery exercise | Deployment steps or secret handling |
 | GitHub integration permissions | `docs/misc/github-integration-permissions.md` | Minimum GitHub App/token scopes and release-evidence policy | GitHub governance lifecycle (specs) or CI workflow detail |
 | Versioning policy | `docs/misc/versioning-policy.md` | Versioning of images, bundles, schema, and configuration plus upgrade/rollback decision | Changelog entries or release execution steps |
+| Actor identity contract | `docs/misc/actor-identity.md` | Actor context fields, identification-versus-authorization boundary, and propagation across asynchronous operations | Authentication providers, sessions, or authorization policy evaluation |
 
 ## Ownership rules
 
