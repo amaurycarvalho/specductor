@@ -1,0 +1,347 @@
+# Spec Delta
+
+## Purpose
+
+Defines the shared OpenTelemetry-based telemetry contract for the SpecDuctor Control Plane so an external observability platform can collect, correlate, and act on metrics, traces, and structured logs without becoming a runtime dependency.
+
+## ADDED Requirements
+
+### Requirement: OpenTelemetry instrumentation standard
+
+The Control Plane SHALL instrument metrics, distributed traces, and structured logs using OpenTelemetry APIs and SHALL prefer standard OpenTelemetry semantic conventions over application-specific instrumentation abstractions.
+
+#### Scenario: Instrumenting a boundary
+
+- **WHEN** a Control Plane application, interface, or infrastructure boundary emits telemetry
+- **THEN** it uses OpenTelemetry APIs and the applicable standard semantic conventions
+
+#### Scenario: Selecting an attribute name
+
+- **WHEN** an instrumented operation maps to a concept covered by a standard semantic convention
+- **THEN** the conventional attribute name is used instead of an application-specific alternative
+
+### Requirement: Domain independence from telemetry implementations
+
+The domain layer SHALL NOT depend on OpenTelemetry SDK implementations, exporter libraries, or any observability vendor API, and instrumentation SHALL be introduced at application, interface, and infrastructure boundaries.
+
+#### Scenario: Domain module performs an operation
+
+- **WHEN** a domain module performs a business operation
+- **THEN** it does not import OpenTelemetry or vendor instrumentation, and instrumentation is applied at the surrounding application or infrastructure boundary
+
+#### Scenario: Replacing the telemetry implementation
+
+- **WHEN** the OpenTelemetry SDK, exporter, or external backend is replaced
+- **THEN** the domain model and its behavior remain unchanged
+
+### Requirement: Capability-owned measurements
+
+Each capability SHALL remain responsible for defining its domain-specific measurements and events, and this capability SHALL provide the shared conventions they apply rather than redefining their domain requirements.
+
+#### Scenario: Adding a capability-specific measurement
+
+- **WHEN** a capability adds a domain-specific metric, trace, or log
+- **THEN** it follows the shared telemetry conventions and does not duplicate another capability's measurement definition
+
+#### Scenario: Existing observability requirements
+
+- **WHEN** a capability already defines an observability requirement, such as messaging or deployment observability
+- **THEN** that capability retains ownership and the shared contract only supplies reusable conventions
+
+### Requirement: HTTP and application operation metrics
+
+The Control Plane SHALL expose request count, latency, and error-rate metrics for HTTP and application operations, including API response status categories, operation counts and durations, and authentication and authorization outcomes without sensitive information.
+
+#### Scenario: Observing an API request
+
+- **WHEN** an HTTP or application operation completes
+- **THEN** its count, duration, and bounded status category are observable
+
+#### Scenario: Recording a security outcome
+
+- **WHEN** authentication or authorization completes
+- **THEN** the outcome category is observable without exposing credentials or sensitive identity data
+
+### Requirement: Persistence and messaging metrics
+
+The Control Plane SHALL expose metrics for database operation latency and failures, transaction commit and rollback outcomes, Outbox backlog and publication failures, Inbox processing outcomes, RabbitMQ publication and consumption failures, retry counts, dead-letter events, and background worker health and processing latency.
+
+#### Scenario: Observing a transaction outcome
+
+- **WHEN** a database transaction commits or rolls back
+- **THEN** the outcome is observable through the shared metric conventions
+
+#### Scenario: Observing asynchronous failure
+
+- **WHEN** Outbox publication, Inbox processing, or RabbitMQ consumption fails or retries
+- **THEN** the failure, retry, and dead-letter outcomes are observable
+
+### Requirement: Orchestration metrics
+
+The Control Plane SHALL expose metrics for execution requests received, dispatches, state counts, execution duration, queue and dispatch latency, stale execution detection, reconciliation activity, retry and recovery operations, Control Plane to Hermes handoff outcomes, and Hermes response latency and failure categories.
+
+#### Scenario: Observing an execution lifecycle
+
+- **WHEN** executions are accepted, dispatched, completed, failed, or cancelled
+- **THEN** the aggregate counts, durations, and failure categories are observable
+
+#### Scenario: Observing a handoff
+
+- **WHEN** the Control Plane dispatches an execution to or receives a response from Hermes
+- **THEN** the handoff outcome, latency, and failure category are observable
+
+### Requirement: Control Plane observations versus runtime telemetry
+
+The Control Plane SHALL distinguish telemetry it observes directly from metrics generated by an execution runtime, and SHALL NOT claim visibility into internal Hermes or agent activity without an explicit integration contract.
+
+#### Scenario: No runtime integration contract
+
+- **WHEN** no explicit integration contract exposes internal runtime activity
+- **THEN** the Control Plane reports only its own observable handoff behavior and does not fabricate runtime-internal measurements
+
+### Requirement: Distributed trace coverage
+
+The Control Plane SHALL create distributed traces spanning HTTP request handling, application-service execution, database operations and transaction boundaries, Outbox persistence and publication, RabbitMQ propagation, Inbox consumption, orchestration dispatch and response handling, webhook ingestion, and provisioning requests where applicable.
+
+#### Scenario: Tracing an execution flow
+
+- **WHEN** an operation crosses application, persistence, and messaging boundaries
+- **THEN** the related operations are linked in a distributed trace
+
+#### Scenario: Tracing an inbound webhook
+
+- **WHEN** the Control Plane ingests and processes an external webhook
+- **THEN** the ingestion and processing operations are represented in a trace
+
+### Requirement: Trace context propagation
+
+The Control Plane SHALL propagate W3C Trace Context across synchronous and asynchronous boundaries where supported, SHALL preserve the `correlation_id` and `causation_id` identifiers from messaging contracts, and SHALL NOT assume trace continuity across external systems without explicit propagation.
+
+#### Scenario: Crossing an asynchronous boundary
+
+- **WHEN** a message crosses RabbitMQ or another asynchronous boundary
+- **THEN** the standard trace context and the existing correlation and causation identifiers travel with it
+
+#### Scenario: Crossing an external system
+
+- **WHEN** an operation calls an external system that does not accept propagated context
+- **THEN** the Control Plane does not claim an unbroken trace across that system and preserves correlation identifiers for investigation
+
+### Requirement: Structured log fields
+
+The Control Plane SHALL emit structured logs with consistent fields for timestamp, severity, service name, environment, trace and span identifiers when available, correlation and causation identifiers, execution identifier when applicable, and operation or component.
+
+#### Scenario: Emitting an operational log
+
+- **WHEN** the Control Plane records an operational event
+- **THEN** the log record contains the consistent structured fields available for that event
+
+#### Scenario: Correlating a log with a trace
+
+- **WHEN** a log is emitted during an active trace
+- **THEN** it carries the applicable trace and span identifiers
+
+### Requirement: Log privacy and redaction
+
+The Control Plane SHALL NOT emit credentials, access tokens, passwords, secret values, private keys, or unrestricted message payloads in logs, and SHALL redact and sanitize untrusted external input before recording it.
+
+#### Scenario: Logging untrusted input
+
+- **WHEN** a log record would include untrusted external input
+- **THEN** the value is redacted or sanitized before emission
+
+#### Scenario: Logging a secret-bearing operation
+
+- **WHEN** an operation involves a credential or secret value
+- **THEN** the log records only a non-secret reference or a redacted placeholder
+
+### Requirement: Audit and operational telemetry separation
+
+Operational logs and telemetry SHALL NOT replace the audit trail, and the audit trail SHALL NOT depend on the telemetry pipeline; audit records SHALL remain the authoritative governance record with separate purpose and retention.
+
+#### Scenario: Auditing a governed action
+
+- **WHEN** a governed action must be auditable
+- **THEN** its authoritative record is written through the audit trail independently of telemetry export
+
+#### Scenario: Telemetry pipeline unavailable
+
+- **WHEN** telemetry export is unavailable
+- **THEN** required audit records are still written through the audit trail
+
+### Requirement: Metric cardinality constraints
+
+The Control Plane SHALL keep high-cardinality identifiers out of metric dimensions, including `project_id`, `repository_id`, `execution_id`, `actor_id`, `correlation_id`, `causation_id`, and arbitrary user-provided values.
+
+#### Scenario: Adding a metric attribute
+
+- **WHEN** a metric attribute is added
+- **THEN** it uses a bounded value such as operation, status category, component, message type, or failure category rather than a high-cardinality identifier
+
+#### Scenario: Investigating a high-cardinality identifier
+
+- **WHEN** an operator needs to investigate a specific identifier
+- **THEN** the identifier is available in traces or structured logs under applicable retention and access controls rather than as a metric dimension
+
+### Requirement: Resource attributes
+
+The Control Plane SHALL attach resource attributes identifying the SpecDuctor service, deployment, version, and environment, and SHALL NOT expose sensitive infrastructure or user information through telemetry.
+
+#### Scenario: Identifying a telemetry source
+
+- **WHEN** telemetry is emitted
+- **THEN** its resource attributes identify the service, deployment, version, and environment
+
+### Requirement: OTLP export configuration
+
+The Control Plane SHALL export telemetry through configurable OTLP endpoints supporting OTLP/gRPC and OTLP/HTTP where the selected instrumentation supports them, and SHALL allow enablement, service identity, environment, timeout, batching, queue limits, sampling, resource attributes, and exporter credential references to be configured externally.
+
+#### Scenario: Configuring OTLP export
+
+- **WHEN** an operator supplies an OTLP endpoint and transport
+- **THEN** the Control Plane exports telemetry using that configuration
+
+#### Scenario: Supporting both transports
+
+- **WHEN** the selected OpenTelemetry instrumentation supports OTLP/gRPC and OTLP/HTTP
+- **THEN** the operator can select either transport through configuration
+
+### Requirement: Optional telemetry and startup
+
+The Control Plane SHALL operate without an observability platform, SHALL allow telemetry to be disabled, and SHALL NOT block startup indefinitely or fail business operations when no telemetry destination is configured.
+
+#### Scenario: Telemetry disabled
+
+- **WHEN** telemetry is disabled or no endpoint is configured
+- **THEN** the Control Plane starts and continues business operations without emitting exported telemetry
+
+#### Scenario: Missing telemetry configuration at startup
+
+- **WHEN** the Control Plane starts without valid telemetry configuration while telemetry is optional
+- **THEN** startup completes and the missing configuration is reported without blocking business operations
+
+### Requirement: Failure-isolated export
+
+Telemetry export failure SHALL NOT roll back a business transaction, prevent an authorized operation, change project or execution lifecycle state, fail message processing solely because export is unavailable, or block startup indefinitely.
+
+#### Scenario: Telemetry destination unavailable
+
+- **WHEN** the external telemetry destination is unreachable
+- **THEN** business operations continue and the export failure is recorded separately from business failures
+
+#### Scenario: Message processing during an outage
+
+- **WHEN** telemetry export is unavailable while a message is processed
+- **THEN** message processing succeeds or fails according to business rules, not because telemetry export failed
+
+### Requirement: Bounded buffering and retry
+
+The Control Plane SHALL use bounded buffering, bounded queues, export timeouts, batching, and bounded retry behavior provided by the supported OpenTelemetry SDK or exporters, and SHALL NOT use unbounded in-memory queues or unbounded retry loops.
+
+#### Scenario: Destination outage saturates the buffer
+
+- **WHEN** telemetry cannot be exported and the bounded buffer fills
+- **THEN** excess telemetry is dropped according to policy without unbounded memory growth or blocking the application
+
+#### Scenario: Export times out
+
+- **WHEN** an export attempt exceeds its configured timeout
+- **THEN** the attempt is bounded and does not block business processing
+
+### Requirement: Sampling policy
+
+The Control Plane SHALL support configurable trace sampling with a documented default, SHALL avoid excessive telemetry volume, SHALL preserve error and failure investigation data where technically supported, and SHALL explain behavior when sampling is enabled or telemetry is disabled.
+
+#### Scenario: Sampling enabled
+
+- **WHEN** trace sampling is enabled
+- **THEN** only sampled traces are exported according to the configured policy while metrics and logs follow their own configured behavior
+
+#### Scenario: Telemetry disabled
+
+- **WHEN** telemetry is disabled
+- **THEN** sampling settings have no effect and no telemetry is exported
+
+### Requirement: Health versus exporter health
+
+The Control Plane SHALL distinguish application health from telemetry-exporter health, and telemetry destination unavailability SHALL NOT make the Control Plane unhealthy for business operations.
+
+#### Scenario: Exporter unhealthy while application healthy
+
+- **WHEN** telemetry export is failing but business dependencies are healthy
+- **THEN** the application health signal remains healthy and the exporter condition is reported separately
+
+#### Scenario: Application dependency failure
+
+- **WHEN** a business dependency such as PostgreSQL is unavailable
+- **THEN** application health reflects the business impact independently of telemetry exporter state
+
+### Requirement: Non-sensitive telemetry diagnostics
+
+The Control Plane SHALL expose internal diagnostics for exporter initialization, export failures, dropped telemetry, queue saturation, last successful export, and pipeline shutdown, and SHALL NOT expose sensitive diagnostic information through public health endpoints or recursively generate excessive telemetry.
+
+#### Scenario: Inspecting telemetry diagnostics
+
+- **WHEN** an authorized operator inspects telemetry diagnostics
+- **THEN** exporter state and failure information are available without secret values
+
+#### Scenario: Avoiding diagnostic recursion
+
+- **WHEN** telemetry diagnostics are collected or health is checked
+- **THEN** the diagnostic path does not recursively generate excessive telemetry
+
+### Requirement: External observability platform boundary
+
+The Control Plane SHALL treat the Grafana Stack and any OpenTelemetry Collector, Grafana Alloy, Prometheus, Grafana Mimir, Grafana Tempo, or Grafana Loki installation as an optional external consumer, SHALL NOT embed or require those components to operate, and SHALL NOT depend on Grafana-specific APIs or proprietary data models.
+
+#### Scenario: No observability platform
+
+- **WHEN** no external Grafana Stack or collector is deployed
+- **THEN** the Control Plane remains fully operational using only its configured OTLP export settings
+
+#### Scenario: Replacing the external backend
+
+- **WHEN** an operator replaces the external observability platform with another OTLP-compatible backend
+- **THEN** the Control Plane continues to export telemetry without depending on Grafana-specific APIs or data models
+
+### Requirement: Telemetry is not a source of truth
+
+Telemetry SHALL NOT be used as an authorization, business-state, or audit source of truth, and domain capabilities SHALL NOT depend on Grafana, Prometheus, Loki, Tempo, or broker-specific telemetry APIs.
+
+#### Scenario: Authorizing an operation
+
+- **WHEN** the Control Plane authorizes an operation
+- **THEN** it does not rely on telemetry data as the authorization or business-state record
+
+#### Scenario: Domain capability dependency
+
+- **WHEN** a domain capability is designed or reviewed
+- **THEN** it has no dependency on an observability vendor or broker-specific telemetry API
+
+### Requirement: Telemetry credential isolation
+
+Exporter credentials SHALL follow the existing secrets-management and configuration-profile policies, SHALL NOT be committed to source control or emitted in logs, metric attributes, or trace attributes, and SHALL NOT leak across project boundaries.
+
+#### Scenario: Supplying exporter credentials
+
+- **WHEN** external telemetry export requires credentials
+- **THEN** they are supplied as external secret references and never appear in exported telemetry
+
+#### Scenario: Operating with multiple projects
+
+- **WHEN** the Control Plane serves multiple projects with a shared telemetry pipeline
+- **THEN** telemetry does not expose another project's credentials or restricted data
+
+### Requirement: External collector compatibility
+
+The Control Plane SHALL be able to export telemetry to an external OTLP-compatible collector without requiring a SpecDuctor-managed collector or a specific Grafana deployment topology.
+
+#### Scenario: Exporting to a remote collector
+
+- **WHEN** an operator configures a remote OTLP collector endpoint
+- **THEN** the Control Plane exports telemetry to it without assuming co-location or a particular backend topology
+
+#### Scenario: Local collector not bundled
+
+- **WHEN** a deployment does not include a Collector or Alloy service
+- **THEN** the Control Plane still supports export to a remote endpoint and does not fail because a local collector is absent
