@@ -12,6 +12,8 @@ The foundation requires contained, project-scoped execution but does not define 
 - Define orchestration runtime and execution environment as separate trust boundaries, including multi-project orchestration under enforced isolation.
 - Enforce non-root execution, no privileged containers, no unrestricted capabilities, and image allowlists.
 - Define project-scoped workspaces and explicit credential scoping, exposure awareness, and redaction.
+- Define the asynchronous provisioning command and event lifecycle between the Control Plane and the restricted provisioner through the platform messaging contract, while keeping the provisioner the only container-management authority.
+- Restrict provisioner broker access to least privilege and prevent messaging from granting provisioning authority or exposing broker credentials to execution workloads.
 - Treat repository content, specifications, GitHub content, external documents, and agent output as untrusted input resistant to prompt injection.
 - Define cleanup for workspaces, worktrees, transient containers, caches, and non-retained logs.
 
@@ -27,4 +29,4 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the privileged provisioning boundary. It depends on `add-control-plane-orchestration` for the execution contract and is the primary owner of execution isolation and credential exposure. It targets `docs/misc/threat-model.md` and `docs/rfcs/0001-restricted-execution-provisioning.md`, and its deployment implications are carried by `add-local-compose-deployment`.
+This change adds a capability specification, design, and implementation tasks for the privileged provisioning boundary. It depends on `add-control-plane-orchestration` for the execution contract and the platform messaging contract and is the primary owner of execution isolation and credential exposure. It targets `docs/misc/threat-model.md` and `docs/rfcs/0001-restricted-execution-provisioning.md`, and its deployment implications are carried by `add-local-compose-deployment`.

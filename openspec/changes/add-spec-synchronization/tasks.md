@@ -6,6 +6,7 @@
 - [ ] 1.2 Keep the specification framework configurable and replaceable; verify a project can select an approved framework without changing the platform lifecycle.
 - [ ] 1.3 Enforce Control Plane authorization for SDD phase transitions; verify a GitHub label, pull-request state, or framework command cannot authorize a transition by itself.
 - [ ] 1.4 Distinguish specification archival from final delivery completion; verify archival requires merge and verification evidence and does not record completion.
+- [ ] 1.5 Verify asynchronous phase-transition events are processed idempotently through the platform messaging contract and require Control Plane authorization, and that the broker is not treated as the authority for specification lifecycle or archival.
 
 ## 2. Trigger and resolution
 

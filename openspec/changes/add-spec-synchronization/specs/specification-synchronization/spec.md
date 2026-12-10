@@ -38,6 +38,20 @@ A GitHub label, pull-request state, or framework command SHALL NOT automatically
 - **WHEN** a GitHub label indicates a specification phase change
 - **THEN** the Control Plane treats it as evidence and does not authorize the transition without its own evaluation
 
+### Requirement: Asynchronous phase transitions preserve Control Plane authority
+
+When SDD phase transitions are coordinated asynchronously, the platform SHALL process the related events idempotently and SHALL authorize the transition in the Control Plane before recording it, SHALL use the platform messaging contract owned by `add-control-plane-orchestration` without redefining it, and SHALL NOT treat the message broker as the authority for specification lifecycle, phase transitions, or archival.
+
+#### Scenario: Duplicate or delayed phase event
+
+- **WHEN** a phase-transition event is delivered more than once or out of order
+- **THEN** the platform processes it idempotently and does not advance the specification phase without a Control Plane authorization decision
+
+#### Scenario: Broker is not lifecycle authority
+
+- **WHEN** a message indicates a specification phase change
+- **THEN** the Control Plane validates it against persisted state and policy rather than treating the broker or message as the authority
+
 ### Requirement: Archival distinct from delivery completion
 
 Specification archival SHALL be distinct from final delivery completion, and archival SHALL occur only after the required merge and verification conditions are satisfied.

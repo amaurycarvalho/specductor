@@ -104,6 +104,20 @@ The platform SHALL record a governed execution request and execution session sco
 - **WHEN** an execution record is created without a project identity
 - **THEN** the platform rejects the record
 
+### Requirement: Messaging correlation identity
+
+The platform SHALL expose stable canonical project, repository, execution request, and execution session identifiers for asynchronous message correlation, and SHALL NOT introduce broker-specific concepts into the project domain model.
+
+#### Scenario: Correlating an asynchronous message
+
+- **WHEN** an asynchronous platform operation references a project or execution
+- **THEN** it can use the stable canonical identifiers rather than a mutable slug or locator
+
+#### Scenario: Keeping the domain broker-neutral
+
+- **WHEN** the project domain model is defined
+- **THEN** it contains no RabbitMQ, exchange, queue, routing-key, Outbox, or Inbox concepts
+
 ### Requirement: Project-scoped persistent identity
 
 Every persistent record owned by a project SHALL carry exactly one project identity.

@@ -13,6 +13,7 @@ This change is the primary owner of platform and execution images, the deploymen
 - Separate pull-request validation from stable release publication.
 - Build and publish multi-architecture platform images with tags and digests.
 - Publish versioned execution-environment images and deployment bundles as distinct assets.
+- Treat PostgreSQL and RabbitMQ as version-pinned external infrastructure dependencies rather than embedded components.
 - Record traceability and maturity-gated supply-chain evidence.
 - Support reproducible and traceable releases.
 
@@ -31,9 +32,10 @@ The distribution architecture distinguishes:
 
 1. **Platform image:** the SpecDuctor Control Plane and its platform services.
 2. **Execution images:** versioned images containing the tools and runtimes required by execution environments.
-3. **Deployment bundle:** Docker Compose configuration, templates, and operational instructions.
+3. **External infrastructure dependencies:** PostgreSQL and RabbitMQ, supplied as separate version-pinned services and not embedded in the platform image.
+4. **Deployment bundle:** Docker Compose configuration, templates, and operational instructions that reference the pinned external dependencies.
 
-Platform, execution-environment, and bundle versions are tracked separately per `docs/misc/versioning-policy.md`.
+Platform, execution-environment, and bundle versions are tracked separately per `docs/misc/versioning-policy.md`. The deployment bundle records the required RabbitMQ version and the platform release documents the compatibility expectation between the platform and that broker version.
 
 ### 2. Validation and release are separate workflows
 
@@ -53,7 +55,7 @@ The release workflow assembles the deployment bundle from the versioned Compose 
 
 ### 6. Traceability is a release record
 
-The release record links version, source revision, platform image digests per architecture, execution image digests, and bundle version. Supply-chain evidence attaches to the same record in maturity order.
+The release record links version, source revision, platform image digests per architecture, execution image digests, bundle version, and the required external infrastructure versions, including PostgreSQL and RabbitMQ. Supply-chain evidence attaches to the same record in maturity order.
 
 ### 7. Evidence is maturity-gated
 
@@ -62,6 +64,10 @@ Build provenance, SBOM, vulnerability scanning, image signing where supported, a
 ### 8. The official registry is GHCR
 
 The initial official image distribution target is GitHub Container Registry under `ghcr.io/<owner>/specductor`, with execution images published under an owner-scoped GHCR path. Release artifacts and deployment bundles are distributed with the release record so an operator can obtain everything without cloning source.
+
+### 9. External dependencies are pinned, not embedded
+
+The release and deployment bundle reference a compatible, version-pinned RabbitMQ image or configuration and a version-pinned PostgreSQL service. RabbitMQ is an external infrastructure dependency, not part of the SpecDuctor Platform Image. A separate custom RabbitMQ image is not required unless a concrete requirement justifies it. Release documentation covers the compatibility expectations between the platform version and its required RabbitMQ version.
 
 ## Workflow outline
 
@@ -83,6 +89,8 @@ The initial official image distribution target is GitHub Container Registry unde
 - [Evidence churn] → Gate evidence by policy maturity and record which gate applies.
 - [Execution image drift] → Version and record execution image digests per release.
 - [Desktop platform confusion] → Support Windows and macOS through Linux-container runtimes, not native platform images.
+- [Broker embedded in the platform image] → Keep RabbitMQ an external, version-pinned dependency referenced by the bundle.
+- [Platform and broker drift] → Record the required RabbitMQ version in the release record and document compatibility.
 
 ## Migration Plan
 
@@ -90,5 +98,5 @@ The initial official image distribution target is GitHub Container Registry unde
 2. Add main-branch integration validation without stable publication.
 3. Add multi-architecture platform build and versioned image publication.
 4. Add execution image build and publication.
-5. Add bundle assembly and release metadata.
+5. Add bundle assembly and release metadata, including pinned PostgreSQL and RabbitMQ dependency versions.
 6. Enable supply-chain evidence gates in order.

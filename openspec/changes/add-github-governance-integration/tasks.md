@@ -23,7 +23,14 @@
 - [ ] 4.1 Implement idempotent reconciliation with retry and backoff; verify repeated reconciliation does not duplicate records.
 - [ ] 4.2 Redact credential values from logs and artifacts; verify a token never appears in output.
 
-## 5. Validation
+## 5. Webhook ingestion
 
-- [ ] 5.1 Test the integration against a fictitious repository with no client data; verify scope, linking, untrusted-content, and reconciliation behaviors.
-- [ ] 5.2 Run `openspec validate add-github-governance-integration --strict` and verify the change validates.
+- [ ] 5.1 Implement webhook receipt and authentication with delivery-identity validation, and reliably register the event before asynchronous processing; verify an unauthenticated or invalid webhook is rejected and recorded.
+- [ ] 5.2 Process registered webhook events through an authorized consumer using the platform messaging contract and Transactional Inbox; verify each requested transition is validated against Control Plane state and policy.
+- [ ] 5.3 Deduplicate webhook deliveries by provider delivery identity and message identifier; verify a redelivered webhook does not repeat its effect.
+- [ ] 5.4 Verify a GitHub webhook cannot directly trigger privileged execution and that the broker is not treated as the authority for GitHub governance decisions.
+
+## 6. Validation
+
+- [ ] 6.1 Test the integration against a fictitious repository with no client data; verify scope, linking, webhook ingestion, deduplication, untrusted-content, and reconciliation behaviors.
+- [ ] 6.2 Run `openspec validate add-github-governance-integration --strict` and verify the change validates.

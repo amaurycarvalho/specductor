@@ -62,12 +62,30 @@ Repository contents, specifications, GitHub issues, pull requests, comments, ext
 
 Every session has a cleanup policy executed on completion, failure, cancellation, or interruption. Cleanup is idempotent, and incomplete cleanup is a recorded recoverable incident. Temporary data is disposable per `docs/misc/data-retention-and-recovery.md`.
 
+### 10. Asynchronous provisioning uses the platform messaging contract
+
+The Control Plane and the restricted provisioner communicate asynchronously through the platform messaging contract owned by `add-control-plane-orchestration`. The command and event lifecycle covers at least:
+
+| Phase | Platform messages |
+| --- | --- |
+| Workspace and environment startup | `workspace.provisioning.requested`, `workspace.provisioning.started`, `workspace.provisioning.completed`, `workspace.provisioning.failed` |
+| Termination and cleanup | `workspace.cleanup.requested`, `workspace.cleanup.completed` |
+| Execution environment outcome | provisioning success, failure, timeout, or resource failure reported as platform events |
+
+A provisioning command references an authorized execution and carries only policy-approved constraints; the provisioner validates it against the authorized contract before acting. Provisioning commands are idempotent per operation identity so redelivery or duplicate publication does not create a second environment or workspace. The provisioner acknowledges a delivery only after the corresponding state is recorded so an interrupted acknowledgement does not repeat container creation.
+
+Because external container operations cannot be atomic with a PostgreSQL transaction, the provisioner and Control Plane reconcile uncertain outcomes using the stable execution and operation identifiers rather than assuming a failed command had no effect.
+
+### 11. Messaging does not weaken the provisioner boundary
+
+RabbitMQ is transport, not authority. The provisioner remains the only component authorized to create and manage execution containers, and its asynchronous access is restricted to the queues it needs with least-privilege broker credentials. The messaging layer grants no additional provisioning authority, and the provisioner is not given broad broker administration or Control Plane access. Execution workloads receive neither broker credentials nor the ability to publish commands. Authorization is still evaluated by the Control Plane before a provisioning command is published, and the provisioner rejects commands that exceed the authorized contract.
+
 ## Interfaces and failure behavior
 
-- **Provision(contract):** validates identity, image allowlist and digest, mounts, egress, limits, and cleanup; returns a running session or a rejection reason.
-- **Terminate(status):** stops the workload and runs cleanup; returns evidence references.
+- **Provision(contract):** consumes an authorized provisioning command, validates identity, image allowlist and digest, mounts, egress, limits, and cleanup, and publishes a started, completed, or failed event; a rejected command publishes a rejection reason.
+- **Terminate(command):** consumes a cleanup command, stops the workload, runs cleanup, and publishes a cleanup result; reconciliation covers interrupted cleanup.
 - **Health/status:** exposes provisioner health and per-session state without secrets.
-- Invalid or replayed contracts are rejected. A provisioner crash leaves sessions recoverable through the Control Plane interruption flow; orphaned resources are reconciled by cleanup.
+- Invalid, replayed, or duplicate contracts are rejected or processed idempotently. A provisioner crash leaves sessions recoverable through the Control Plane interruption flow; orphaned resources are reconciled by cleanup. Broker unavailability delays commands and events but does not change their authorization or make the broker authoritative.
 
 ## Risks / Trade-offs
 
@@ -78,6 +96,9 @@ Every session has a cleanup policy executed on completion, failure, cancellation
 - [Credential exposure to agent content] → Scope credentials minimally, assume they are readable in the environment, and redact them from evidence.
 - [Untrusted content requests privilege] → Keep authorization outside the environment; untrusted input cannot change capabilities or policy.
 - [Cleanup races] → Make cleanup idempotent and reconcile orphans.
+- [Messaging grants provisioning authority] → Keep authorization in the Control Plane and restrict provisioner broker access to the queues it needs.
+- [Duplicate provisioning command] → Make provisioning commands idempotent per operation identity and record state before acknowledging.
+- [Uncertain external container outcome] → Reconcile with stable execution and operation identifiers instead of assuming no effect.
 
 ## Migration Plan
 
@@ -86,5 +107,6 @@ Every session has a cleanup policy executed on completion, failure, cancellation
 3. Implement runtime controls and project-scoped workspaces.
 4. Implement egress, resource, and time enforcement.
 5. Implement credential scoping and untrusted-input handling.
-6. Implement cleanup and orphan reconciliation.
-7. Validate with the containment test defined in `docs/misc/threat-model.md`.
+6. Consume provisioning commands and publish provisioning and cleanup events through the platform messaging contract, with idempotent processing and restricted broker access.
+7. Implement cleanup and orphan reconciliation, including interrupted-command recovery.
+8. Validate with the containment test defined in `docs/misc/threat-model.md`.

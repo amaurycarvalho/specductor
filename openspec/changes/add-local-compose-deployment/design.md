@@ -2,17 +2,18 @@
 
 ## Context
 
-The foundation selects Docker Compose as the initial deployment profile: a Control Plane service, an execution provisioner service, PostgreSQL, persistent volumes, health checks, and documented networks. `docs/misc/versioning-policy.md` defines upgrade and rollback, and `docs/misc/data-retention-and-recovery.md` defines recovery objectives. This change makes a published release runnable from versioned assets.
+The foundation selects Docker Compose as the initial deployment profile: a Control Plane service, an execution provisioner service, PostgreSQL, persistent volumes, health checks, and documented networks. The messaging architecture owned by `add-control-plane-orchestration` adds RabbitMQ as an independent broker service in that profile. `docs/misc/versioning-policy.md` defines upgrade and rollback, and `docs/misc/data-retention-and-recovery.md` defines recovery objectives. This change makes a published release runnable from versioned assets.
 
-This change is the primary owner of local deployment topology, service boundaries, persistence, volumes, configuration, operations, and future deployment portability. It consumes the Control Plane–orchestration contract from `add-control-plane-orchestration` and the provisioning boundary from `add-restricted-execution-provisioning`.
+This change is the primary owner of local deployment topology, service boundaries, persistence, volumes, configuration, operations, and future deployment portability. It consumes the Control Plane–orchestration and messaging contracts from `add-control-plane-orchestration` and the provisioning boundary from `add-restricted-execution-provisioning`.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Provide a runnable Compose profile and deployment bundle for a supported release.
-- Preserve the separation between Control Plane, orchestration runtime, provisioning, and execution containers.
+- Preserve the separation between Control Plane, orchestration runtime, provisioning, execution containers, and the message broker.
 - Use PostgreSQL as the official persistence backend from the beginning.
+- Run RabbitMQ as a separate, version-pinned broker service with durable state, internal-only networking, and least-privilege credentials.
 - Keep configuration and secrets external.
 - Expose health and observability without secrets.
 - Document backup, restore, upgrade, and rollback.
@@ -25,6 +26,8 @@ This change is the primary owner of local deployment topology, service boundarie
 - Introduce Kubernetes without a demonstrated requirement.
 - Define release publication and CI, which belong to the release-distribution change.
 - Bundle client-project configuration.
+- Configure RabbitMQ clustering, quorum queues, federation, or multi-region messaging for the MVP.
+- Expose RabbitMQ messaging or management ports publicly by default.
 
 ## Decisions
 
@@ -64,15 +67,28 @@ Upgrade applies the target bundle, configuration schema, and ordered migrations;
 
 The Docker Compose profile is the first deployment profile, not a separate product. The same logical component contracts carry to VPS or cloud deployment with environment-specific storage, networking, authentication, secrets, backups, administration, and capacity. Kubernetes is deferred until a demonstrated requirement exists.
 
+### 10. RabbitMQ is a separate, pinned broker service
+
+RabbitMQ runs as an independent container using an official, version-pinned image. It is not embedded in the SpecDuctor platform image and it is not a custom image unless a concrete requirement justifies one. The broker version is recorded in release compatibility metadata and documented against the platform release.
+
+### 11. Broker state, health, and lifecycle are explicit
+
+The broker uses a named persistent data volume so exchanges, queues, bindings, and persistent messages survive a container restart within the same deployment. It declares a health check and readiness expectation, ordered startup relative to its consumers, and a restart policy. The Control Plane and other consumers tolerate broker unavailability instead of requiring every service to start and remain available simultaneously. During unavailability, business state is still persisted in PostgreSQL and its Outbox records accumulate; when the broker returns, the Outbox publisher delivers the pending messages. Broker message retention is not treated as authoritative execution history.
+
+### 12. Broker exposure and credentials are restricted
+
+Messaging and management interfaces stay on the internal platform network and are not published to the host or public network by default. Management access is limited to appropriate administrative use. Credentials are externalized through configuration and secret references rather than baked into images or the bundle, and each component uses scoped, least-privilege RabbitMQ credentials rather than a single unrestricted account.
+
 ## Deployment topology
 
-- **control-plane**: API and lifecycle coordination; depends on PostgreSQL.
+- **control-plane**: API and lifecycle coordination; depends on PostgreSQL for authoritative state and on RabbitMQ for asynchronous messaging, tolerating temporary broker unavailability.
 - **orchestrator**: the orchestration runtime, initially Hermes Agent; serves multiple projects under enforced isolation; has no container-management privileges.
 - **provisioner**: restricted provisioning boundary; the only component that creates and manages execution containers; mounts only project-scoped volumes.
 - **execution containers**: ephemeral, provisioner-managed workloads; not part of the long-running Compose service set.
 - **postgres**: persistent platform state and audit.
-- **volumes**: `platform-data` and `retained-evidence` persistent; `workspaces` disposable.
-- **networks**: a control network and project-scoped execution network.
+- **rabbitmq**: the initial asynchronous message broker; durable queues and persistent messages in a dedicated volume; internal-only messaging and management interfaces; health-checked and restart-managed.
+- **volumes**: `platform-data`, `retained-evidence`, and `broker-data` persistent; `workspaces` disposable.
+- **networks**: a control network, an internal messaging network, and project-scoped execution network. The broker is reachable only from the platform components that need it.
 
 ## Data and operations treatment
 
@@ -85,9 +101,11 @@ The Docker Compose profile is the first deployment profile, not a separate produ
 | Health checks | Documented per-service health signals and dependency checks without secret values |
 | Logging and observability | References and operational data retained; secret values redacted |
 | Backup and restore | Documented backup of persistent state and retained evidence; restore is the rollback path |
+| Broker state | RabbitMQ configuration and durable queues in a dedicated volume; brokers recoverable by restart, with authoritative state always in PostgreSQL |
+| Broker health and observability | Broker availability, queue depth, dead-letter volume, and consumer connectivity are observable without exposing secrets |
 | Container lifecycle | Declared service dependencies, ordered startup, health-gated readiness, and graceful shutdown |
-| Service dependencies and startup | Control Plane waits for PostgreSQL readiness; provisioning and orchestration health are observable |
-| Version compatibility and upgrades | Compatibility metadata links platform image, bundle, schema, and configuration versions |
+| Service dependencies and startup | Control Plane waits for PostgreSQL readiness; broker and consumer health are observable; consumers tolerate a temporarily unavailable broker |
+| Version compatibility and upgrades | Compatibility metadata links platform image, bundle, schema, configuration, and required RabbitMQ versions |
 
 ## Failure behavior
 
@@ -96,6 +114,8 @@ The Docker Compose profile is the first deployment profile, not a separate produ
 - A missing external configuration fails startup with a clear, non-secret error.
 - Temporary volumes can be dropped and recreated without affecting authoritative state.
 - An orchestration runtime outage does not lose persisted execution state; recovery follows `add-control-plane-orchestration`.
+- Broker unavailability does not lose authoritative state: business state and Outbox records persist in PostgreSQL, consumers and publishers reconnect, and pending Outbox records publish once the broker returns.
+- A broker restart recovers durable queues and persistent messages; a broker data loss does not lose authoritative state because PostgreSQL remains the source of truth.
 
 ## Risks / Trade-offs
 
@@ -104,11 +124,15 @@ The Docker Compose profile is the first deployment profile, not a separate produ
 - [Operators edit bundles to add secrets] → Document external secret injection and validate configuration at startup.
 - [Orchestration runtime gains container control] → Keep it out of the Docker socket and route all provisioning through the restricted provisioner.
 - [Local topology diverges from remote] → Keep component contracts stable and isolate environment-specific concerns.
+- [Broker becomes a hidden single point of failure] → Persist authoritative state in PostgreSQL, persist broker state in a dedicated volume, and have consumers tolerate broker unavailability.
+- [Broker exposure or shared credentials] → Keep interfaces internal, externalize credentials, and scope broker permissions per component.
+- [Broker data treated as authority] → Recover execution state from PostgreSQL and use broker persistence only for message delivery.
 
 ## Migration Plan
 
 1. Author the Compose profile, bundle template, and compatibility metadata.
-2. Implement health checks and external configuration loading.
-3. Validate a start from the bundle in a clean environment.
-4. Validate the backup/restore and upgrade/rollback procedures.
-5. Verify the orchestration runtime has no container-management privileges and multi-project isolation holds.
+2. Add the pinned RabbitMQ service with its persistent volume, health check, restart policy, internal networking, and externalized scoped credentials.
+3. Implement health checks and external configuration loading, including broker dependency handling.
+4. Validate a start from the bundle in a clean environment, including starting with the broker temporarily unavailable and recovering the Outbox backlog when it returns.
+5. Validate the backup/restore and upgrade/rollback procedures, including broker data lifecycle.
+6. Verify the orchestration runtime has no container-management privileges and multi-project isolation holds.

@@ -69,7 +69,9 @@ A passing check, label, title, or merge does not authorize a specification phase
 
 ### 8. Consistency with architecture and lifecycle rules
 
-Contribution policies reference the owning changes instead of restating their rules: specification authority and phase transitions (`add-spec-synchronization`), post-merge synchronization (`add-spec-synchronization`), execution and approval authority (`add-control-plane-orchestration`), GitHub as evidence only (`add-github-governance-integration`), and deployment and release constraints (`add-local-compose-deployment`, `add-ci-release-distribution`). A contribution check must not create a rule that conflicts with those boundaries.
+Contribution policies reference the owning changes instead of restating their rules: specification authority and phase transitions (`add-spec-synchronization`), post-merge synchronization (`add-spec-synchronization`), execution and approval authority and the platform messaging contract (`add-control-plane-orchestration`), GitHub as evidence only (`add-github-governance-integration`), and deployment and release constraints (`add-local-compose-deployment`, `add-ci-release-distribution`). A contribution check must not create a rule that conflicts with those boundaries.
+
+A change to a platform message schema or messaging contract is a behavior change and therefore follows the same specification-driven contribution rule: it carries its specification delta and versioning rationale. Contribution checks validate that such artifacts exist; they do not decide message compatibility or broker behavior, which remain owned by `add-control-plane-orchestration`.
 
 ## Failure behavior
 

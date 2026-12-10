@@ -24,8 +24,15 @@
 - [ ] 4.1 Implement deterministic, idempotent cleanup on completion, failure, cancellation, and interruption; verify temporary resources are removed.
 - [ ] 4.2 Implement orphan reconciliation and record incomplete cleanup as a recoverable incident.
 
-## 5. Validation
+## 5. Asynchronous provisioning and messaging
 
-- [ ] 5.1 Implement the containment test from `docs/misc/threat-model.md` covering host escalation, untrusted instructions, prompt injection, and cross-project access; verify each is denied.
-- [ ] 5.2 Add automated tests for contract validation, image allowlists, isolation, credentials, limits, and cleanup; verify the suite passes.
-- [ ] 5.3 Run `openspec validate add-restricted-execution-provisioning --strict` and verify the change validates.
+- [ ] 5.1 Consume provisioning, termination, and cleanup commands from the platform messaging contract and publish started, completed, failed, and cleanup events; verify the Control Plane and provisioner do not require synchronous coupling for these operations.
+- [ ] 5.2 Make provisioning commands idempotent per operation identity and record state before acknowledging; verify a duplicate command does not create a second environment or workspace.
+- [ ] 5.3 Restrict provisioner broker access to the queues and least-privilege credentials it needs; verify a command outside the authorized contract is rejected and execution workloads receive no broker credentials.
+- [ ] 5.4 Reconcile uncertain container outcomes using stable execution and operation identifiers; verify an unknown container result is reconciled rather than assumed to have had no effect.
+
+## 6. Validation
+
+- [ ] 6.1 Implement the containment test from `docs/misc/threat-model.md` covering host escalation, untrusted instructions, prompt injection, and cross-project access; verify each is denied.
+- [ ] 6.2 Add automated tests for contract validation, image allowlists, isolation, credentials, limits, asynchronous provisioning lifecycle, idempotency, and cleanup; verify the suite passes.
+- [ ] 6.3 Run `openspec validate add-restricted-execution-provisioning --strict` and verify the change validates.

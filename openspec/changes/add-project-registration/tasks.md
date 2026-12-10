@@ -22,6 +22,7 @@
 - [ ] 3.3 Record Git Issue and Pull Request references as external attributes; verify they do not replace execution records.
 - [ ] 3.4 Record an orchestration runtime session identity as a correlated attribute, not as the Execution Session record; verify replacing the runtime preserves execution and audit records.
 - [ ] 3.5 Verify Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request remain distinct records with explicit references.
+- [ ] 3.6 Expose stable canonical identifiers for message correlation and verify the project domain model contains no broker-specific concepts; verify an asynchronous operation can correlate by canonical identifier rather than a mutable slug or locator.
 
 ## 4. Repository de-association
 

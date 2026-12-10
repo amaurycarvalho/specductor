@@ -133,6 +133,12 @@ The domain model is plain Python, independent of both API schemas and SQLAlchemy
 
 An ExecutionSession is the platform's managed lifecycle record. An orchestration runtime session identity, when present, is a correlated attribute supplied through the Control Plane integration contract owned by `add-control-plane-orchestration`; it is not the platform's source of truth and not the ExecutionSession itself. Replacing the orchestration runtime leaves ExecutionRequest, ExecutionSession, workspace, evidence, and audit records intact. Project and repository lifecycle state remain owned by this capability, while execution lifecycle state remains owned by `add-control-plane-orchestration`.
 
+### 13. Canonical identifiers support message correlation
+
+The canonical UUIDv7 identifiers defined in Decision 9 are the stable references used for asynchronous message correlation owned by `add-control-plane-orchestration`. Project, repository, execution request, and execution session identifiers are available to correlate messages without exposing slugs or mutable locators. Workspace, specification, GitHub issue, and pull request references remain external, correlated through the owning records rather than promoted to platform message identities.
+
+This capability does not introduce RabbitMQ, exchanges, queues, routing keys, Outbox, Inbox, or other broker concepts into the project domain model. Message publication and consumption records belong to the messaging infrastructure owned by `add-control-plane-orchestration`; this change only guarantees that the identifiers and relationships needed for correlation exist and are stable.
+
 ## Domain model
 
 The domain model keeps the following concepts distinct and does not conflate them:

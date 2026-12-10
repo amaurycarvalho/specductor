@@ -2,9 +2,11 @@
 
 ## Context
 
-The foundation makes the Control Plane the owner of execution state and treats Hermes Agent as an initial orchestration integration. This change defines the contract and lifecycle without fixing a transport protocol or making any orchestrator authoritative. It builds on `add-project-registration` and feeds `add-restricted-execution-provisioning`.
+The foundation makes the Control Plane the owner of execution state and treats Hermes Agent as an initial orchestration integration. This change defines the contract and lifecycle, adopts RabbitMQ as the initial asynchronous message broker for the MVP, and keeps any orchestrator from becoming authoritative. It builds on `add-project-registration` and feeds `add-restricted-execution-provisioning`.
 
-This change is the primary owner of the Control Plane–orchestration integration contract, event model, approval exchange, session recovery, and adapter boundary. Other changes reference this contract instead of redefining it.
+This change is the primary owner of the Control Plane–orchestration integration contract, event model, approval exchange, session recovery, adapter boundary, and the platform-owned messaging architecture. Other changes reference these contracts instead of redefining them.
+
+The messaging architecture is part of the initial MVP design, not a future enhancement. RabbitMQ is the initial broker implementation, deployed as an independent service through Docker Compose, while PostgreSQL remains the authoritative source of platform state.
 
 ## Architecture principle
 
@@ -16,15 +18,21 @@ The platform must be able to replace Hermes with another orchestration runtime w
 
 **Goals:**
 
-- Define a transport-agnostic, versioned governed execution contract.
+- Define a versioned governed execution contract and a platform-owned messaging contract.
 - Define execution lifecycle states, transitions, and terminal versus recoverable outcomes.
 - Define authorization, timeout, cancellation, status, evidence, approval, and recovery semantics.
 - Define how runtime events map to stable platform-level events.
+- Define RabbitMQ as the initial broker implementation behind a broker-independent messaging abstraction.
+- Define reliable publication and consumption using the Transactional Outbox and Inbox patterns.
 - Keep orchestration integrations replaceable behind a platform-owned adapter interface.
 
 **Non-Goals:**
 
-- Choose a message transport, queue, or API framework.
+- Implement the messaging integration, RabbitMQ configuration, Outbox or Inbox workers, or database tables; this change specifies them only.
+- Introduce Kafka, NATS, Kubernetes, broker clustering, quorum queues, federation, or multi-region messaging for the MVP.
+- Promise end-to-end exactly-once execution across PostgreSQL, RabbitMQ, Hermes, GitHub, and execution containers.
+- Make RabbitMQ a domain-level dependency or the authoritative owner of platform state.
+- Make Hermes a direct RabbitMQ client without a demonstrated and verified requirement.
 - Define container provisioning controls, which belong to the provisioning change.
 - Implement any specific orchestrator protocol or assume unverified runtime capabilities.
 - Make Hermes a permanent platform dependency.
@@ -126,6 +134,117 @@ Documentation describing a Hermes capability does not prove that the capability 
 
 The initial orchestration runtime is Hermes Agent, the initial coding agent is OpenCode, the initial specification framework is OpenSpec (with potential SpecKit and other compatible support), and the initial model provider is DeepSeek. These are replaceable integrations, not permanent architectural dependencies; the Control Plane's domain model and application contracts do not depend directly on their concepts or protocols.
 
+## Messaging infrastructure
+
+This section defines the platform-owned messaging architecture. The normative requirements live in the `messaging-infrastructure` delta; the design below explains how the pieces fit and how other platform components use them.
+
+### 13. A dedicated broker separates transport from authoritative state
+
+The platform adopts a dedicated asynchronous message broker as infrastructure. RabbitMQ is the initial implementation, running as an independent service in the Docker Compose profile. The three responsibilities stay separate:
+
+- **PostgreSQL is the authoritative state store** for projects, repositories, execution requests and sessions, lifecycle and governance state, authorization decisions, approvals, message publication and consumption records, execution history, audit, and reconciliation metadata.
+- **RabbitMQ transports messages.** It routes, stores, and delivers messages and provides acknowledgements, publisher confirms, retry, and dead-letter handling. It does not own business lifecycle, authorization, or authoritative execution state.
+- **The Control Plane coordinates and governs.** It authorizes before dispatching, persists state, manages lifecycle, coordinates publication and consumption, recovers failures, reconciles with external runtimes, and enforces governance and approval policy.
+
+The broker must never become the source of truth. Rebuilding platform state relies on PostgreSQL, not on retained broker messages.
+
+RabbitMQ is not a permanent domain dependency. A platform-owned messaging abstraction in the infrastructure and adapter layers isolates publication, consumption, acknowledgement, retry, message metadata, and connection lifecycle from the domain and application layers. The domain never references RabbitMQ libraries, exchange names, queue names, or AMQP details. The abstraction supports only RabbitMQ for the MVP and preserves a reasonable replacement boundary without speculative multi-broker support.
+
+### 14. The messaging contract is platform-owned and versioned
+
+The platform defines its own message contract independent of RabbitMQ. It distinguishes:
+
+| Kind | Meaning | Examples |
+| --- | --- | --- |
+| Command | Requests a component to perform an operation | `execution.requested`, `workspace.provisioning.requested`, `workspace.cleanup.requested` |
+| Event | Notifies that a platform-relevant occurrence happened | `execution.completed`, `workspace.provisioning.completed`, `github.pull_request.merged` |
+| Response | Result or acknowledgement associated with a command when required | command acceptance or rejection correlated to a command identity |
+
+Illustrative platform-level types include, organized by domain:
+
+- Execution: `execution.requested`, `execution.accepted`, `execution.rejected`, `execution.progressed`, `execution.completed`, `execution.failed`, `execution.cancelled`, `execution.timed_out`.
+- Approvals: `approval.requested`, `approval.resolved`, `approval.rejected`.
+- Workspace provisioning: `workspace.provisioning.requested`, `workspace.provisioning.started`, `workspace.provisioning.completed`, `workspace.provisioning.failed`, `workspace.cleanup.requested`, `workspace.cleanup.completed`.
+- GitHub integration: `github.webhook.received`, `github.issue.updated`, `github.pull_request.updated`, `github.pull_request.merged`.
+
+These are domain-level names, not mandatory RabbitMQ routing keys or Hermes event names. The mapping from `message_type` to exchanges, routing keys, and queues is an infrastructure concern described in Decision 17.
+
+### 15. A standard envelope carries references, not authoritative records
+
+Every message carries a platform envelope independent of RabbitMQ metadata. Mandatory for all messages: `message_id`, `message_type`, `schema_version`, `occurred_at`, `producer`, and `payload`. Conditional when applicable: `published_at`, `correlation_id`, `causation_id`, `execution_id`, `project_id`, and `repository_id`. Identifiers reference authoritative records rather than duplicating them. Payloads never contain secrets, unrestricted credentials, or sensitive execution data.
+
+### 16. Schemas evolve compatibly across independently deployed components
+
+Message contracts are versioned with `schema_version`. Within a major version, changes are additive and backward compatible: consumers tolerate unknown fields and producers do not repurpose or remove fields. A breaking change requires a new major version. Consumers that receive an unsupported major version do not process the message as if it were supported; they route it to a dead-letter path and record the incompatibility for operators. Producers and consumers are not assumed to upgrade simultaneously.
+
+### 17. RabbitMQ topology stays minimal for the MVP
+
+The MVP uses a small number of durable topic exchanges: one for commands, one for events, and one dead-letter exchange. Each consumer responsibility has its own durable queue bound to the relevant routing patterns; routing keys are derived from `message_type`. Retry uses bounded redelivery with delay and a bounded attempt count, after which messages move to a dead-letter queue. Queues, exchanges, and messages are durable and persistent where reliability requires it. Clustering, quorum queues, federation, and multi-region messaging are not MVP requirements. Exact exchange, queue, and routing-key names are implementation details, not part of the domain contract.
+
+### 18. Reliable publication uses the Transactional Outbox
+
+To avoid dual-write inconsistency between PostgreSQL and RabbitMQ, a Control Plane operation that changes business state and must publish a message does so atomically:
+
+1. Start a PostgreSQL transaction.
+2. Persist the business state change.
+3. Insert an Outbox record in the same transaction.
+4. Commit.
+5. An Outbox publisher retrieves pending records.
+6. It publishes the corresponding message to RabbitMQ.
+7. It obtains the required publisher confirmation.
+8. Only then does it mark the Outbox record as published.
+
+An Outbox record is never marked published before broker confirmation. The publisher supports recovery after interruption and concurrent publishers without losing messages or publishing the same record twice within a single publisher claim. Duplicate publication is tolerated because consumers are idempotent. Publication attempts, backoff, failure state, retention, cleanup, and operational backlog visibility are recorded. PostgreSQL and RabbitMQ do not participate in a single distributed transaction.
+
+### 19. Reliable consumption uses the Transactional Inbox and idempotency
+
+Consumers must be idempotent because RabbitMQ and consumer recovery can deliver a message more than once. When a message results in a PostgreSQL state transition, the consumer uses the Transactional Inbox:
+
+1. Receive the message.
+2. Start a PostgreSQL transaction.
+3. Check whether the message has already been processed.
+4. If new, record its message identifier.
+5. Apply the state transition or operation.
+6. Commit.
+7. Acknowledge the RabbitMQ delivery.
+
+The Inbox record and the database changes commit atomically. A failure before commit leaves the message eligible for redelivery. A success followed by an interrupted acknowledgement must not repeat the business operation on a later duplicate. The design covers deduplication, idempotency keys, concurrent delivery, consumer crashes, acknowledgement timing, poison messages, and Inbox retention and cleanup.
+
+External effects, such as Hermes sessions or GitHub API calls, cannot be made atomic with a PostgreSQL transaction. The platform therefore uses stable operation identifiers, idempotent commands where the external system supports them, execution state checks, and reconciliation to handle uncertain external outcomes. A failed external call is not assumed to have had no effect.
+
+### 20. Delivery is at-least-once with explicit failure handling
+
+The model is at-least-once delivery with idempotent consumers. End-to-end exactly-once execution across PostgreSQL, RabbitMQ, Hermes, GitHub, and execution containers is not promised. Publisher confirms and manual consumer acknowledgements are used appropriately. Retries are bounded and distinguish transient from permanent failures; uncontrolled retry loops are rejected. Dead-lettered messages are visible to operators, are never silently discarded, and are reprocessed only under explicit authorization and idempotency rules. Broker retention is not a substitute for application-level execution history.
+
+### 21. Ordering, correlation, and recovery are scoped and explicit
+
+Global ordering across all queues and consumers is not assumed. Ordering is relevant only within a defined scope such as a single execution or aggregate. Messages carry execution, correlation, and causation identifiers; sequence information is used where needed to detect stale, duplicated, or out-of-order messages. The Control Plane reconstructs current state from PostgreSQL even when RabbitMQ is unavailable, Hermes or its adapter restarts, a consumer is interrupted, or a message is delayed, duplicated, out of order, or has an uncertain external outcome.
+
+A reconciliation mechanism periodically or operationally identifies:
+
+- executions persisted but not dispatched;
+- commands published but not acknowledged by the intended component;
+- executions with stale or inconsistent state;
+- missing expected responses;
+- operations needing retry or manual intervention;
+- dead-lettered messages needing investigation.
+
+RabbitMQ facilitates communication and delivery; PostgreSQL remains the basis for determining authoritative execution state.
+
+### 22. Messaging preserves authorization and security boundaries
+
+The producer must be authorized to publish the relevant command or event, and the consumer validates each message against current platform state and applicable policy before acting. A message cannot independently grant permissions or approvals, and approval decisions remain owned by the Control Plane. Project and execution boundaries are preserved, sensitive information is not placed in messages, and broker credentials follow least privilege. Platform components use separate RabbitMQ credentials and permissions where appropriate; a single unrestricted broker account for all services is rejected. RabbitMQ management and messaging interfaces stay on the internal platform network and are not exposed publicly by default. Transport security and credential management requirements, and their implications for future remote deployments, are documented.
+
+### 23. Hermes and other components communicate through the messaging layer
+
+The Control Plane authorizes and persists an execution request, then publishes an execution command through its messaging layer. The Hermes integration consumes the command; the Hermes adapter translates the platform contract into the protocol of the pinned Hermes version; Hermes orchestrates; the adapter translates runtime responses into platform events; the events are published through RabbitMQ; and the Control Plane consumes them and updates authoritative state in PostgreSQL. The adapter owns Hermes-specific protocol, session management, event translation, and runtime communication. Hermes itself is not assumed to communicate through RabbitMQ.
+
+The same messaging layer supports Control Plane to provisioning, provisioning to Control Plane, GitHub webhook processing, and asynchronous verification or auxiliary workers where decoupling and reliability justify it. Synchronous APIs and direct application calls remain appropriate for interactions requiring an immediate response or a transactional operation.
+
+### 24. Messaging is observable
+
+Operators can observe broker availability, queue depth, publication failures, consumer processing failures, retry counts, dead-letter volume, Outbox backlog, Inbox processing status, processing latency, stale executions, and reconciliation activity. Messages and logs carry correlation identifiers so an execution can be traced across the Control Plane, RabbitMQ, Hermes adapter, Hermes, and the execution environment. Secrets and sensitive payload content are not logged. Concrete observability tooling is deferred to implementation; the operational requirements are explicit now.
+
 ## State model
 
 | State | Meaning | Allowed next states |
@@ -148,7 +267,9 @@ Runtime events are mapped into transitions of this model. Approval and clarifica
 - **Cancel:** input is an authorized cancellation; output is a recorded request and eventual outcome.
 - **Request approval or clarification:** input is a runtime request; output is an authorized decision or a rejection.
 - **Reconcile session:** input is persisted execution state and adapter observations; output is a reconciled state or a recorded incident.
-- Reports for unknown, expired, or mismatched identities are rejected and recorded. Duplicate reports are idempotent per identity and attempt. Unmapped runtime events are recorded without state change.
+- **Publish:** input is a platform message and its envelope; output is a broker confirmation or a recorded publication failure retained in the Outbox.
+- **Consume and acknowledge:** input is a broker delivery; output is an idempotent state effect committed with an Inbox record followed by an acknowledgement, or a redelivery after failure.
+- Reports for unknown, expired, or mismatched identities are rejected and recorded. Duplicate reports are idempotent per identity and attempt. Unmapped runtime events are recorded without state change. Messages with unsupported major schema versions or repeatedly failing processing are dead-lettered and surfaced to operators rather than silently dropped.
 
 ## Risks / Trade-offs
 
@@ -158,12 +279,21 @@ Runtime events are mapped into transitions of this model. Approval and clarifica
 - [Retry loops] → Require an explicit authorized retry decision with a new attempt identity.
 - [Unverified protocol assumptions] → Pin the Hermes version and homologate the protocol before implementation.
 - [Recovery depends on runtime memory] → Persist state and reconcile through the adapter instead of relying on a live session.
+- [Dual-write inconsistency between PostgreSQL and RabbitMQ] → Commit business state and an Outbox record atomically and mark publication complete only after broker confirmation.
+- [Duplicate delivery] → Use idempotent consumers and the Transactional Inbox.
+- [Retry storms or silent message loss] → Bound retries, use dead-letter queues, and surface dead-lettered messages to operators.
+- [Broker becomes a de facto source of truth] → Reconstruct state from PostgreSQL and treat broker retention as transport, not history.
+- [Broker becomes an authorization bypass] → Re-validate messages against platform state and policy; messages never grant permissions.
+- [Transport lock-in] → Keep the messaging contract platform-owned and RabbitMQ confined to infrastructure and adapter layers.
 
 ## Migration Plan
 
 1. Introduce the versioned contract record and lifecycle state machine with persistence.
-2. Implement authorization, event mapping, and status validation.
-3. Implement approval and clarification exchange with persisted governance decisions.
-4. Implement session recovery, idempotency, and reconciliation.
-5. Homologate the pinned Hermes version, then integrate the first orchestrator adapter behind the platform-owned interface.
-6. No data migration is required because no executions exist yet.
+2. Introduce the platform messaging contract, envelope, and schema-versioning rules.
+3. Introduce the Transactional Outbox and Outbox publisher, then the Transactional Inbox and idempotent consumers.
+4. Deploy RabbitMQ as a separate durable service within the local Compose profile (see `add-local-compose-deployment`) and wire the broker abstraction to it.
+5. Implement authorization, event mapping, and status validation over the messaging layer.
+6. Implement approval and clarification exchange with persisted governance decisions.
+7. Implement session recovery, idempotency, and reconciliation, including Outbox backlog and dead-letter visibility.
+8. Homologate the pinned Hermes version, then integrate the first orchestrator adapter behind the platform-owned interface, translating between the messaging contract and the Hermes protocol.
+9. No data migration is required because no executions exist yet.

@@ -42,6 +42,47 @@ GitHub events and content SHALL NOT bypass Control Plane authorization and polic
 - **WHEN** a GitHub event indicates a state that the Control Plane has not authorized
 - **THEN** the Control Plane records the event as evidence and does not advance its own lifecycle
 
+### Requirement: Reliable webhook receipt before asynchronous processing
+
+The platform SHALL receive and authenticate each GitHub webhook, validate the request and its delivery identity, treat the payload as untrusted content, and reliably register the event before processing it asynchronously through the platform messaging contract.
+
+#### Scenario: Receiving a webhook
+
+- **WHEN** an authentic GitHub webhook is received
+- **THEN** the platform validates its delivery identity, registers the event reliably, and processes it through an authorized consumer before any state change
+
+#### Scenario: Rejecting an unauthenticated webhook
+
+- **WHEN** a webhook fails authentication or delivery-identity validation
+- **THEN** the platform rejects it and records the rejection without registering an authorized effect
+
+### Requirement: Webhook delivery deduplication
+
+The platform SHALL deduplicate webhook deliveries so a redelivered or repeated webhook does not apply its effects more than once.
+
+#### Scenario: Redelivering a webhook
+
+- **WHEN** GitHub redelivers a webhook with the same delivery identity
+- **THEN** the platform detects the duplicate and does not repeat the business effect
+
+### Requirement: Webhooks do not trigger privileged execution directly
+
+A GitHub webhook SHALL NOT directly trigger privileged execution and SHALL become evidence processed under Control Plane authorization and policy, with the broker remaining transport rather than the authority for GitHub governance decisions.
+
+#### Scenario: Webhook requests an execution
+
+- **WHEN** a GitHub webhook indicates work that could require execution
+- **THEN** the Control Plane evaluates authorization before any execution is dispatched and records the event as evidence
+
+### Requirement: Asynchronous webhook processing
+
+The platform SHALL process registered webhook events through an authorized consumer using the platform messaging contract and Transactional Inbox, and SHALL validate each requested transition against Control Plane state and policy before updating platform state or GitHub visibility.
+
+#### Scenario: Processing a registered webhook event
+
+- **WHEN** a registered webhook event is consumed
+- **THEN** the consumer validates the requested transition against current platform state and policy before applying any change
+
 ### Requirement: GitHub content is untrusted input
 
 The platform SHALL treat issue bodies, pull-request descriptions, comments, labels, and other GitHub content as untrusted input, including protection against prompt injection and attempts to influence permissions, credentials, or execution policies.

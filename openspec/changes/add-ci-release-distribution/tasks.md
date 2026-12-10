@@ -13,6 +13,8 @@
 - [ ] 2.3 Assemble and publish the deployment bundle as a distinct release asset; verify it matches the release record.
 - [ ] 2.4 Record release traceability linking version, source revision, platform and execution image digests, and bundle version; verify the record is complete.
 - [ ] 2.5 Verify Windows and macOS use a compatible Linux-container runtime and that no native platform image is required.
+- [ ] 2.6 Publish the deployment bundle with a compatible, version-pinned RabbitMQ image or configuration and PostgreSQL service; verify RabbitMQ is not embedded in the platform image and no custom broker image is required by default.
+- [ ] 2.7 Record required PostgreSQL and RabbitMQ versions in the release traceability record and document platform-to-broker compatibility; verify the release record is complete.
 
 ## 3. Supply-chain evidence and reproducibility
 

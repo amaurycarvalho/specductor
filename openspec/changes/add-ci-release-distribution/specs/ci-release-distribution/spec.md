@@ -79,14 +79,42 @@ Releases SHALL publish deployment bundles as assets distinct from platform and e
 - **WHEN** an operator selects a release
 - **THEN** they can obtain the matching deployment bundle without cloning source
 
+### Requirement: External infrastructure dependencies
+
+The release SHALL treat PostgreSQL and RabbitMQ as version-pinned external infrastructure dependencies referenced by the deployment bundle, and SHALL NOT embed RabbitMQ in the SpecDuctor Platform Image.
+
+#### Scenario: Inspecting the platform image
+
+- **WHEN** the platform image is built and published
+- **THEN** it does not contain the RabbitMQ broker
+
+#### Scenario: Pinning external dependencies
+
+- **WHEN** a release and its deployment bundle are published
+- **THEN** they reference a compatible, version-pinned RabbitMQ image or configuration and a version-pinned PostgreSQL service
+
+#### Scenario: Custom broker image
+
+- **WHEN** a separate custom RabbitMQ image is proposed
+- **THEN** it is introduced only with a concrete, recorded requirement rather than by default
+
+### Requirement: Broker compatibility documentation
+
+Release documentation SHALL describe the compatibility expectations between the platform version and its required RabbitMQ version.
+
+#### Scenario: Selecting a broker version
+
+- **WHEN** an operator deploys a supported release
+- **THEN** the release documentation identifies the RabbitMQ version compatible with that platform release
+
 ### Requirement: Release traceability
 
-Each release SHALL associate platform image digests, execution image digests, and deployment-bundle versions with the release version and source revision.
+Each release SHALL associate platform image digests, execution image digests, deployment-bundle versions, and required external dependency versions, including PostgreSQL and RabbitMQ, with the release version and source revision.
 
 #### Scenario: Reviewing a release
 
 - **WHEN** an auditor reviews a published release
-- **THEN** the release record links its platform and execution image digests and bundle version to the source revision
+- **THEN** the release record links its platform and execution image digests, bundle version, and required external dependency versions to the source revision
 
 ### Requirement: Maturity-gated supply-chain evidence
 

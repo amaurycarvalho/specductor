@@ -15,6 +15,48 @@ The provisioner SHALL authenticate each execution contract and validate its proj
 - **WHEN** the provisioner receives an execution contract with an unapproved image or an expired identity
 - **THEN** it rejects the contract and records the rejection
 
+### Requirement: Asynchronous provisioning command and event lifecycle
+
+The Control Plane and the provisioner SHALL communicate provisioning operations through the platform messaging contract owned by the `messaging-infrastructure` capability, covering workspace and environment startup, provisioning success or failure, termination, and resource cleanup.
+
+#### Scenario: Provisioning a workspace asynchronously
+
+- **WHEN** the Control Plane authorizes a provisioning operation
+- **THEN** it publishes a provisioning command that the provisioner consumes, and the provisioner publishes started, completed, or failed events through the messaging layer
+
+#### Scenario: Requesting termination and cleanup
+
+- **WHEN** an execution completes, fails, is cancelled, or is interrupted
+- **THEN** a cleanup command is published and the provisioner publishes a cleanup result without requiring synchronous coupling
+
+### Requirement: Idempotent provisioning commands
+
+The provisioner SHALL process provisioning commands idempotently per operation identity, SHALL not create a duplicate environment or workspace on redelivery, and SHALL reconcile uncertain container outcomes using stable execution and operation identifiers.
+
+#### Scenario: Duplicate provisioning command
+
+- **WHEN** the provisioner receives the same provisioning command more than once
+- **THEN** it does not create a second environment or workspace and converges to the same outcome
+
+#### Scenario: Uncertain container outcome
+
+- **WHEN** a container operation fails or its result is unknown
+- **THEN** the provisioner reconciles the outcome instead of assuming the operation had no effect
+
+### Requirement: Provisioner messaging isolation
+
+The provisioner's asynchronous access SHALL be limited to the queues and least-privilege broker credentials it requires, and messaging SHALL NOT grant the provisioner broader provisioning or Control Plane authority or expose broker credentials to execution workloads.
+
+#### Scenario: Messaging cannot expand provisioning authority
+
+- **WHEN** a provisioning command requests an operation outside the authorized contract
+- **THEN** the provisioner rejects it even if the command arrived through the broker
+
+#### Scenario: Workloads have no broker access
+
+- **WHEN** an execution workload runs
+- **THEN** it receives no broker credentials and cannot publish provisioning or control messages
+
 ### Requirement: Provisioner is the only container-management authority
 
 The provisioner SHALL be the only platform component authorized to create and manage execution containers, and the orchestration runtime SHALL NOT receive unrestricted Docker daemon access or `/var/run/docker.sock`.

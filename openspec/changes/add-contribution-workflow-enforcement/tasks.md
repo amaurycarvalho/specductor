@@ -22,6 +22,7 @@
 ## 4. Consistency
 
 - [ ] 4.1 Verify contribution checks do not grant specification, execution, or delivery authority and do not conflict with the architecture and lifecycle boundaries of the referenced changes.
+- [ ] 4.2 Verify a change to a platform message schema or messaging contract is treated as a behavior change requiring a spec delta and versioning rationale, without contribution checks deciding message compatibility or broker behavior.
 
 ## 5. Validation
 

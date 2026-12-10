@@ -66,6 +66,8 @@ For the initial OpenSpec integration, the expected lifecycle is `explore -> prop
 
 A GitHub label, pull-request state, or framework command does not automatically authorize an SDD phase transition. The Control Plane enforces the relevant authorization and lifecycle rules. Framework-specific phases are recorded as specification references and evidence, not as implicit platform authority.
 
+When phase transitions are coordinated asynchronously, they use the platform messaging contract owned by `add-control-plane-orchestration`. Asynchronous phase-transition events are processed idempotently and are validated by the Control Plane before the transition is recorded, so a duplicated, delayed, or replayed event cannot advance a specification phase by itself. This change references the messaging contract rather than redefining it, and the message broker is never the authority for specification lifecycle, phase transitions, or archival.
+
 ### 8. Archival is distinct from final delivery completion
 
 Specification archival is the retirement of an accepted specification or change from active use. Final delivery completion is a Control Plane decision that the execution, verification, integration, and evidence satisfy the project's policy. Where archival is required after integration, it occurs only after the appropriate merge and verification conditions are satisfied. Archival does not by itself complete delivery, and completion does not automatically archive.

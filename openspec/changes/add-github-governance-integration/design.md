@@ -64,6 +64,22 @@ The platform does not report completion merely because an agent claims implement
 5. Specification archival occurs only when its own prerequisites in `add-spec-synchronization` are met.
 6. Final delivery completion is a Control Plane decision based on validated lifecycle and evidence, not on a GitHub label or an agent report.
 
+### 9. Webhooks are reliably received before asynchronous processing
+
+Incoming GitHub webhooks use the platform messaging infrastructure owned by `add-control-plane-orchestration`. The flow preserves these steps:
+
+1. Receive and authenticate the webhook (for example by verifying its signature).
+2. Validate the request and its delivery identity, including the provider's delivery identifier.
+3. Treat the payload as untrusted content.
+4. Persist or reliably register the event before asynchronous processing.
+5. Process the event through an authorized consumer using the platform messaging contract and Transactional Inbox.
+6. Validate the requested transition against Control Plane state and policies.
+7. Update platform state and GitHub visibility as appropriate.
+
+Webhook delivery deduplication uses the provider delivery identity and the message identifier, so a redelivered webhook does not apply its effects twice. The acknowledgement of the webhook request registers or enqueues the event reliably; it does not itself authorize a platform transition.
+
+A GitHub webhook never directly triggers privileged execution. It becomes evidence processed by an authorized consumer, and any resulting execution still requires Control Plane authorization. RabbitMQ is not the authority for GitHub governance decisions, and the broker does not store authoritative governance state.
+
 ## Interfaces and failure behavior
 
 - **Authenticate(project):** resolves a project-scoped installation token reference.
@@ -72,6 +88,9 @@ The platform does not report completion merely because an agent claims implement
 - **Reconcile(project):** idempotently aligns links and reports.
 - **Record evidence:** accepts GitHub state as evidence without changing platform lifecycle by itself.
 - Authentication or rate-limit failures are recorded and retried with backoff. A missing scope is reported as a configuration error, not bypassed. Untrusted content that requests privilege is ignored for authorization and recorded.
+- A webhook that fails authentication or delivery-identity validation is rejected and recorded without enqueueing an authorized effect.
+- A webhook event registered but not yet processed is retried through the messaging layer; a duplicate delivery is deduplicated by provider delivery identity and message identifier.
+- A webhook that cannot update GitHub status because GitHub is unavailable is retried without changing authoritative platform state incorrectly.
 
 ## Risks / Trade-offs
 
@@ -81,12 +100,15 @@ The platform does not report completion merely because an agent claims implement
 - [Credential exposure] → Short-lived, project-scoped tokens with redaction.
 - [Prompt injection through GitHub content] → Keep authorization outside the content; never expand capabilities from issue, comment, or pull-request text.
 - [False completion signal] → Require Control Plane validation before reporting completion.
+- [Duplicate or spoofed webhooks] → Authenticate, validate delivery identity, and deduplicate before asynchronous processing.
+- [Webhook bypasses governance] → Register the event reliably, process it through an authorized consumer, and keep privileged execution behind Control Plane authorization.
 
 ## Migration Plan
 
 1. Register the GitHub App and document installation.
 2. Implement linking and read-only reconciliation.
-3. Implement GitHub content as evidence and untrusted input.
-4. Enable optional governed status reporting.
-5. Verify the execution-to-completion lifecycle relationship.
-6. Verify against a fictitious test repository with no client data.
+3. Implement webhook receipt, authentication, delivery-identity validation, reliable registration, and deduplicated asynchronous processing through the platform messaging contract.
+4. Implement GitHub content as evidence and untrusted input.
+5. Enable optional governed status reporting.
+6. Verify the execution-to-completion lifecycle relationship.
+7. Verify against a fictitious test repository with no client data.

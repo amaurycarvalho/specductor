@@ -7,10 +7,12 @@ SpecDuctor must publish runnable, traceable releases without letting pull-reques
 ## What Changes
 
 - Introduce the `ci-release-distribution` capability.
-- Distinguish three deliverables: the platform image, versioned execution images, and the deployment bundle.
+- Distinguish the platform image, versioned execution images, external infrastructure dependencies (PostgreSQL and RabbitMQ), and the deployment bundle.
+- Treat RabbitMQ as a version-pinned external dependency referenced by the deployment bundle rather than embedded in the platform image.
 - Define pull-request validation, main-branch integration, and stable release workflows, with stable publication only through the release process.
 - Define release publication of versioned `linux/amd64` and `linux/arm64` platform images, execution images, digests, and deployment bundles under `ghcr.io/<owner>/specductor`.
 - Support Windows and macOS users through compatible Linux-container runtimes rather than native platform images.
+- Record the required RabbitMQ version in the release record and document platform-to-broker compatibility expectations.
 - Define release traceability to source revision and version with maturity-gated supply-chain evidence, including build provenance, SBOM, vulnerability scanning, and signing where supported.
 
 ## Capabilities

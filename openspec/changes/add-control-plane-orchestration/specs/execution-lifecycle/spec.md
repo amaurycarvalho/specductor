@@ -87,6 +87,20 @@ The Control Plane SHALL dispatch an authorized execution request containing the 
 - **WHEN** the Control Plane dispatches an authorized execution
 - **THEN** the dispatch contains only the authorized context and capabilities and never more than the Control Plane authorized
 
+### Requirement: Messaging-backed orchestration dispatch
+
+The Control Plane SHALL dispatch authorized executions and receive orchestration events through the platform messaging contract owned by the `messaging-infrastructure` capability, and the Hermes adapter SHALL translate between that contract and the pinned Hermes protocol rather than requiring Hermes to speak RabbitMQ directly.
+
+#### Scenario: Dispatching through the messaging layer
+
+- **WHEN** the Control Plane dispatches an authorized execution to the orchestration integration
+- **THEN** it publishes a platform command through the messaging layer and the adapter translates it into the supported Hermes protocol
+
+#### Scenario: Receiving orchestration events through the messaging layer
+
+- **WHEN** the adapter translates a Hermes runtime response into a platform event
+- **THEN** the event is published through the messaging layer and the Control Plane evaluates the resulting transition from persisted state
+
 ### Requirement: Platform event classification and mapping
 
 The Control Plane SHALL distinguish transport or protocol events, platform execution lifecycle events, and business or governance decisions, and SHALL map runtime-specific events into stable platform-level events rather than exposing runtime event names as domain concepts.
