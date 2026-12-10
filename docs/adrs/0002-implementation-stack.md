@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-10
 - Source: Approved implementation-stack decision for SpecDuctor
-- Related: `docs/adrs/0001-control-plane-execution-plane.md`, `openspec/changes/add-project-registration/`
+- Related: `docs/adrs/0001-control-plane-execution-plane.md`, `openspec/changes/archive/2026-12-10-add-project-registration/`
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-10
-- Source: `openspec/changes/establish-specductor-foundation/design.md` (Decision 4 and 5; Open Questions)
+- Source: `openspec/changes/archive/2026-12-10-establish-specductor-foundation/design.md` (Decision 4 and 5; Open Questions)
 - Related: `docs/rfcs/0001-restricted-execution-provisioning.md`, `docs/misc/threat-model.md`, `docs/misc/data-retention-and-recovery.md`
 
 ## Problem

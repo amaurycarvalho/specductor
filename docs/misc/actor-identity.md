@@ -2,7 +2,7 @@
 
 - Status: Active
 - Scope: Identity and attribution of the initiator of a Control Plane operation
-- Related: `openspec/changes/add-actor-identity-contract/`, `openspec/specs/platform-security-governance/spec.md`
+- Related: `openspec/specs/actor-identity/spec.md`, `openspec/changes/archive/2026-12-10-add-actor-identity-contract/`, `openspec/specs/platform-security-governance/spec.md`
 
 ## Purpose
 

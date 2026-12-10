@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-10
-- Source: `openspec/changes/establish-specductor-foundation/design.md`
+- Source: `openspec/changes/archive/2026-12-10-establish-specductor-foundation/design.md`
 - Related: `docs/PRD.md`, `docs/rfcs/0001-restricted-execution-provisioning.md`
 
 ## Context

@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-10
-- Source: `openspec/changes/establish-specductor-foundation/design.md` (Decisions 4 and 5; Open Questions)
+- Source: `openspec/changes/archive/2026-12-10-establish-specductor-foundation/design.md` (Decisions 4 and 5; Open Questions)
 - Related: `docs/adrs/0001-control-plane-execution-plane.md`, `docs/rfcs/0001-restricted-execution-provisioning.md`
 
 ## Problem
