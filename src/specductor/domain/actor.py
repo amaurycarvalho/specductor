@@ -71,9 +71,7 @@ class ActorContext:
         """
         missing = [name for name in _ACTOR_FIELDS if name not in data]
         if missing:
-            raise InvalidActorContextError(
-                f"missing required actor field(s): {', '.join(missing)}"
-            )
+            raise InvalidActorContextError(f"missing required actor field(s): {', '.join(missing)}")
 
         text_fields: dict[str, str] = {}
         for name in ("actor_id", "actor_source", "authorization_context"):

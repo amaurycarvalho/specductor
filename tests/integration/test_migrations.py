@@ -15,7 +15,9 @@ def test_expected_tables_exist(session: Session) -> None:
     assert {
         "projects",
         "project_slugs",
+        "project_profile_selections",
         "repositories",
+        "project_repository_associations",
         "audit_records",
         "configuration_profiles",
         "alembic_version",
@@ -43,3 +45,13 @@ def test_configuration_profile_immutability_triggers_exist(session: Session) -> 
         "configuration_profiles_no_definition_update",
         "configuration_profiles_no_delete",
     } <= set(rows)
+
+
+def test_association_closed_history_trigger_exists(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select tgname from pg_trigger where not tgisinternal "
+            "and tgrelid = 'project_repository_associations'::regclass"
+        )
+    ).scalars()
+    assert "project_repository_associations_no_reopen" in set(rows)

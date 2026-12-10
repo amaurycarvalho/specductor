@@ -70,9 +70,7 @@ def audit_count(session: Session) -> int:
 def test_appends_and_reads_the_full_record(
     session: Session, store: SqlAlchemyAuditStore, service: AuditService
 ) -> None:
-    record = service.record(
-        event(metadata={"reason": "policy", "password": "hunter2"})
-    )
+    record = service.record(event(metadata={"reason": "policy", "password": "hunter2"}))
     session.commit()
 
     loaded = store.get(record.event_id)

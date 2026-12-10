@@ -1,4 +1,4 @@
-"""SQLAlchemy mappings for the project registration domain."""
+"""SQLAlchemy mappings for platform persistence."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -37,7 +38,7 @@ class ProjectModel(Base):
     slugs: Mapped[list[ProjectSlugModel]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
-    repositories: Mapped[list[RepositoryModel]] = relationship(
+    profile_selections: Mapped[list[ProjectProfileSelectionModel]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
 
@@ -75,38 +76,87 @@ class ProjectSlugModel(Base):
     )
 
 
+class ProjectProfileSelectionModel(Base):
+    """A pinned configuration profile selection owned by a project."""
+
+    __tablename__ = "project_profile_selections"
+
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    profile_type: Mapped[str] = mapped_column(String(50), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(63), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    project: Mapped[ProjectModel] = relationship(back_populates="profile_selections")
+
+    __table_args__ = (
+        CheckConstraint(
+            "profile_type IN ('specification_framework', 'agent_orchestrator_runtime', "
+            "'execution_environment', 'authorization_policy')",
+            name="ck_project_profile_selections_type",
+        ),
+        CheckConstraint("version >= 1", name="ck_project_profile_selections_version"),
+    )
+
+
 class RepositoryModel(Base):
-    """Persistent repository record."""
+    """Canonical repository identity, independent of any project."""
 
     __tablename__ = "repositories"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    locator: Mapped[str] = mapped_column(String(300), nullable=False)
+    default_branch: Mapped[str] = mapped_column(String(200), nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(
+        "metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+
+    __table_args__ = (UniqueConstraint("provider", "external_id", name="uq_repositories_identity"),)
+
+
+class ProjectRepositoryAssociationModel(Base):
+    """A historical association between a project and a repository identity."""
+
+    __tablename__ = "project_repository_associations"
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
     project_id: Mapped[UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    provider: Mapped[str] = mapped_column(String(50), nullable=False)
-    external_id: Mapped[str] = mapped_column(String(200), nullable=False)
-    locator: Mapped[str] = mapped_column(String(300), nullable=False)
-    default_branch: Mapped[str] = mapped_column(String(200), nullable=False)
-    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    association_status: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default=text("'associated'")
+    repository_id: Mapped[UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="RESTRICT"), nullable=False
     )
-
-    project: Mapped[ProjectModel] = relationship(back_populates="repositories")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'active'"))
+    began_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
-        Index(
-            "uq_repositories_active_external",
-            "provider",
-            "external_id",
-            unique=True,
-            postgresql_where=text("association_status = 'associated'"),
+        CheckConstraint(
+            "status IN ('active', 'closed')",
+            name="ck_project_repository_associations_status",
         ),
         CheckConstraint(
-            "association_status IN ('associated', 'detached')",
-            name="ck_repositories_association_status",
+            "(status = 'active' AND ended_at IS NULL) "
+            "OR (status = 'closed' AND ended_at IS NOT NULL)",
+            name="ck_project_repository_associations_ended",
         ),
+        Index(
+            "uq_associations_active_repository",
+            "repository_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "uq_associations_active_primary",
+            "project_id",
+            unique=True,
+            postgresql_where=text("status = 'active' AND is_primary"),
+        ),
+        Index("ix_associations_project", "project_id"),
     )
 
 
@@ -185,9 +235,7 @@ class ConfigurationProfileModel(Base):
         String(20), nullable=False, server_default=text("'available'")
     )
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    deprecated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    deprecated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_configuration_profiles_type_id", "profile_type", "profile_id"),

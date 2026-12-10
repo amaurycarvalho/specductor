@@ -67,9 +67,7 @@ class ProfileRegistry:
         Existing configuration and history resolve deprecated versions with
         ``allow_deprecated=True``. New selections pass ``allow_deprecated=False``.
         """
-        profile = self._store.get(
-            selection.profile_type, selection.profile_id, selection.version
-        )
+        profile = self._store.get(selection.profile_type, selection.profile_id, selection.version)
         if profile is None:
             raise ProfileNotFoundError(
                 selection.profile_type, selection.profile_id, selection.version
@@ -86,9 +84,7 @@ class ProfileRegistry:
 
     def deprecate(self, selection: ConfigurationProfileSelection) -> ConfigurationProfile:
         """Mark a profile version deprecated without changing its definition."""
-        profile = self._store.get(
-            selection.profile_type, selection.profile_id, selection.version
-        )
+        profile = self._store.get(selection.profile_type, selection.profile_id, selection.version)
         if profile is None:
             raise ProfileNotFoundError(
                 selection.profile_type, selection.profile_id, selection.version

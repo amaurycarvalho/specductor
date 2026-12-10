@@ -91,9 +91,7 @@ class AuditService:
             actor=AUDIT_SYSTEM_ACTOR,
             correlation_id=correlation_id,
             outcome=AuditOutcome.FAILURE,
-            failure_context=(
-                f"missing or invalid actor context for action {attempted_action!r}"
-            ),
+            failure_context=(f"missing or invalid actor context for action {attempted_action!r}"),
             metadata={**dict(metadata or {}), "attempted_action": attempted_action},
         )
         return self.record(event)

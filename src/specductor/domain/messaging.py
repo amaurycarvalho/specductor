@@ -70,9 +70,7 @@ class OperationEnvelope:
         if not self.producer or not self.producer.strip():
             raise InvalidEnvelopeError("producer must be a non-empty string")
         if not isinstance(self.actor, ActorContext):
-            raise InvalidActorContextError(
-                "an attributable operation requires an actor context"
-            )
+            raise InvalidActorContextError("an attributable operation requires an actor context")
         if self.schema_version < 1:
             raise InvalidEnvelopeError("schema_version must be at least 1")
         if not isinstance(self.payload, Mapping):
@@ -101,9 +99,7 @@ class OperationEnvelope:
         """
         actor_data = data.get("actor")
         if actor_data is None:
-            raise InvalidActorContextError(
-                "an attributable operation requires an actor context"
-            )
+            raise InvalidActorContextError("an attributable operation requires an actor context")
         if not isinstance(actor_data, Mapping):
             raise InvalidActorContextError("actor context must be a mapping")
         actor = ActorContext.from_mapping(actor_data)

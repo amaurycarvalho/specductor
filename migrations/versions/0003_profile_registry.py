@@ -94,15 +94,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(
-        "DROP TRIGGER IF EXISTS configuration_profiles_no_delete ON configuration_profiles"
-    )
+    op.execute("DROP TRIGGER IF EXISTS configuration_profiles_no_delete ON configuration_profiles")
     op.execute(
         "DROP TRIGGER IF EXISTS configuration_profiles_no_definition_update "
         "ON configuration_profiles"
     )
     op.execute("DROP FUNCTION IF EXISTS configuration_profiles_guard_mutation()")
-    op.drop_index(
-        "ix_configuration_profiles_type_id", table_name="configuration_profiles"
-    )
+    op.drop_index("ix_configuration_profiles_type_id", table_name="configuration_profiles")
     op.drop_table("configuration_profiles")

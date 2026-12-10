@@ -108,9 +108,7 @@ def test_database_rejects_definition_edit_but_allows_deprecation(
     assert reloaded.availability is AvailabilityStatus.DEPRECATED
 
 
-def test_database_rejects_delete(
-    session: Session, registry: ProfileRegistry
-) -> None:
+def test_database_rejects_delete(session: Session, registry: ProfileRegistry) -> None:
     published = registry.publish(profile())
 
     with pytest.raises(DBAPIError):
@@ -141,9 +139,7 @@ def test_deprecated_version_still_resolves_for_history(registry: ProfileRegistry
     assert historical.version == 1
     assert historical.availability is AvailabilityStatus.DEPRECATED
     with pytest.raises(ProfileDeprecatedError):
-        registry.resolve(
-            first.selection, supported_capabilities=set(), allow_deprecated=False
-        )
+        registry.resolve(first.selection, supported_capabilities=set(), allow_deprecated=False)
     assert registry.resolve(second.selection, supported_capabilities=set(), allow_deprecated=False)
 
 

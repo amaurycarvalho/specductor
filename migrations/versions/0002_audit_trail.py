@@ -71,15 +71,9 @@ def upgrade() -> None:
         ["correlation_id", "action", "phase", "entity_type", "entity_id"],
         unique=True,
     )
-    op.create_index(
-        "ix_audit_records_entity", "audit_records", ["entity_type", "entity_id"]
-    )
-    op.create_index(
-        "ix_audit_records_correlation", "audit_records", ["correlation_id"]
-    )
-    op.create_index(
-        "ix_audit_records_occurred_at", "audit_records", ["occurred_at"]
-    )
+    op.create_index("ix_audit_records_entity", "audit_records", ["entity_type", "entity_id"])
+    op.create_index("ix_audit_records_correlation", "audit_records", ["correlation_id"])
+    op.create_index("ix_audit_records_occurred_at", "audit_records", ["occurred_at"])
     op.execute(_TRIGGER_FUNCTION)
     op.execute(
         "CREATE TRIGGER audit_records_no_update "

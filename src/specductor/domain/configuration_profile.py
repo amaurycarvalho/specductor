@@ -157,9 +157,7 @@ class ProfileCompatibility:
 
     def __post_init__(self) -> None:
         if not isinstance(self.required_capabilities, frozenset):
-            object.__setattr__(
-                self, "required_capabilities", frozenset(self.required_capabilities)
-            )
+            object.__setattr__(self, "required_capabilities", frozenset(self.required_capabilities))
         for capability in self.required_capabilities:
             if not isinstance(capability, str) or not capability.strip():
                 raise InvalidProfileError("compatibility capabilities must be non-empty strings")

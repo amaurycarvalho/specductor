@@ -74,7 +74,20 @@ feat: add repository governance specification
 - Include the tests and documentation that each change calls for.
 - Keep execution workloads non-root and project-scoped, following the project's security requirements.
 - Use only fictitious project identifiers and non-sensitive portable values in examples.
-- Run the project's validation commands before opening a pull request. At the foundation stage, the authoritative validation is `openspec validate establish-specductor-foundation --strict`; build, test, and lint commands will be documented as implementation lands.
+- Run the project's validation commands before opening a pull request: `make quality-gate` for lint and tests, and `openspec validate <change> --strict` for the change you are implementing.
+
+### Makefile targets
+
+The repository provides a `Makefile` with the standard development commands. Run `make` or `make help` to list the available targets.
+
+| Target | Runs | Purpose |
+| --- | --- | --- |
+| `make lint` | `ruff format --check`, `ruff check`, `mypy` | Verify formatting, lint, and static typing. |
+| `make test` | `pytest` | Run the full test suite, including PostgreSQL-backed integration tests. |
+| `make build` | `uv build` | Build the source distribution and wheel into `dist/`. |
+| `make quality-gate` | `lint` then `test` | Run the required pre-merge checks. |
+
+Run `make quality-gate` before opening a pull request. Integration tests use PostgreSQL: when `TEST_DATABASE_URL` is set they connect to that server, otherwise a bundled test server is started automatically.
 
 ### Pull-request checklist
 

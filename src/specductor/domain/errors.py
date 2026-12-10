@@ -46,6 +46,76 @@ class InvalidRepositoryError(DomainError):
     """Raised when a repository violates an entity invariant."""
 
 
+class DuplicateRepositoryIdentityError(DomainError):
+    """Raised when a canonical repository identity already exists."""
+
+    def __init__(self, provider: str, external_id: str) -> None:
+        super().__init__(f"Repository identity already exists: {provider}:{external_id}")
+        self.provider = provider
+        self.external_id = external_id
+
+
+class InvalidAssociationError(DomainError):
+    """Raised when a project-repository association violates an invariant."""
+
+
+class AssociationNotFoundError(DomainError):
+    """Raised when a requested association does not exist."""
+
+    def __init__(self, association_id: object) -> None:
+        super().__init__(f"Project-repository association not found: {association_id!r}")
+        self.association_id = association_id
+
+
+class InvalidLifecycleTransitionError(DomainError):
+    """Raised when a project lifecycle transition is not allowed."""
+
+    def __init__(self, from_state: object, to_state: object) -> None:
+        super().__init__(f"Invalid project lifecycle transition: {from_state!r} -> {to_state!r}")
+        self.from_state = from_state
+        self.to_state = to_state
+
+
+class ProjectRemovedError(DomainError):
+    """Raised when a removed (terminal) project is mutated."""
+
+    def __init__(self, project_id: object) -> None:
+        super().__init__(f"Project is removed and terminal: {project_id!r}")
+        self.project_id = project_id
+
+
+class ProjectHasActiveExecutionsError(DomainError):
+    """Raised when an operation is blocked by active project executions."""
+
+    def __init__(self, project_id: object) -> None:
+        super().__init__(f"Project has active executions: {project_id!r}")
+        self.project_id = project_id
+
+
+class RepositoryHasActiveExecutionsError(DomainError):
+    """Raised when de-association is blocked by active repository executions."""
+
+    def __init__(self, repository_id: object) -> None:
+        super().__init__(f"Repository has active executions: {repository_id!r}")
+        self.repository_id = repository_id
+
+
+class MissingRequiredProfileSelectionError(DomainError):
+    """Raised when a required configuration profile selection is missing."""
+
+    def __init__(self, missing: object) -> None:
+        super().__init__(f"Missing required configuration profile selection(s): {missing!r}")
+        self.missing = missing
+
+
+class NoPrimaryRepositoryError(DomainError):
+    """Raised when an operation requires a primary repository but none exists."""
+
+    def __init__(self, project_id: object) -> None:
+        super().__init__(f"Project has no primary repository association: {project_id!r}")
+        self.project_id = project_id
+
+
 class InvalidActorContextError(DomainError):
     """Raised when an actor context is missing, incomplete, or invalid."""
 
@@ -126,8 +196,7 @@ class ProfileNotFoundError(ProfileError):
 
     def __init__(self, profile_type: object, profile_id: str, version: int) -> None:
         super().__init__(
-            "Configuration profile version not found: "
-            f"{profile_type!r}/{profile_id}/{version}"
+            f"Configuration profile version not found: {profile_type!r}/{profile_id}/{version}"
         )
         self.profile_type = profile_type
         self.profile_id = profile_id

@@ -76,5 +76,5 @@ def test_identity_is_not_authorization() -> None:
 def test_documentation_states_identification_is_not_authorization() -> None:
     text = DOCS.read_text(encoding="utf-8")
     assert "Identification is not authorization" in text
-    assert "never answers \"what is allowed\"" in text
+    assert 'never answers "what is allowed"' in text
     assert "The Control Plane evaluates authorization policy separately" in text

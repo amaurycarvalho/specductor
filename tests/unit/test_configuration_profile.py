@@ -247,9 +247,7 @@ def test_deprecated_version_resolves_for_history_but_blocks_new_selections() -> 
     assert existing.definition == published.definition
 
     with pytest.raises(ProfileDeprecatedError):
-        registry.resolve(
-            published.selection, supported_capabilities=set(), allow_deprecated=False
-        )
+        registry.resolve(published.selection, supported_capabilities=set(), allow_deprecated=False)
 
 
 def test_initial_profiles_cover_the_required_categories() -> None:

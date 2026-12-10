@@ -1,6 +1,6 @@
-"""Persistence ports used by application services."""
+"""Persistence and integration ports used by application services."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -12,26 +12,93 @@ from specductor.domain.configuration_profile import (
     ConfigurationProfile,
     ProfileType,
 )
-from specductor.domain.project import Project, ProjectSlug
+from specductor.domain.project import (
+    Project,
+    ProjectLifecycle,
+    ProjectRepositoryAssociation,
+    ProjectSlug,
+    Repository,
+)
 
 
 class ProjectStore(Protocol):
-    """Persistence port for the Project aggregate."""
+    """Persistence port for projects, repositories, and associations."""
+
+    def commit(self) -> None:
+        """Commit the current unit of work."""
+
+    def rollback(self) -> None:
+        """Roll back the current unit of work."""
 
     def slug_exists(self, slug: ProjectSlug) -> bool:
-        """Return whether the slug is already a current slug or alias."""
+        """Return whether the slug is already a current slug, alias, or retired slug."""
 
-    def repository_is_actively_associated(self, provider: str, external_id: str) -> bool:
-        """Return whether the repository is actively associated with any project."""
+    def add_project(self, project: Project) -> None:
+        """Persist a new project and its profile selections."""
 
-    def add(self, project: Project) -> None:
-        """Persist a new project and its repositories."""
+    def save_project(self, project: Project) -> None:
+        """Persist changes to an existing project."""
 
-    def get_by_id(self, project_id: UUID) -> Project | None:
+    def get_project(self, project_id: UUID) -> Project | None:
         """Load a project aggregate, or return None when it does not exist."""
 
-    def save(self, project: Project) -> None:
-        """Persist changes to an existing project aggregate."""
+    def list_projects(self, states: Collection[ProjectLifecycle]) -> Sequence[Project]:
+        """Return projects in the given lifecycle states."""
+
+    def add_repository(self, repository: Repository) -> None:
+        """Persist a new canonical repository identity."""
+
+    def save_repository(self, repository: Repository) -> None:
+        """Persist changes to a repository identity."""
+
+    def repository_by_identity(self, provider: str, external_id: str) -> Repository | None:
+        """Return the canonical repository for a provider identity."""
+
+    def get_repository(self, repository_id: UUID) -> Repository | None:
+        """Return a repository identity by id."""
+
+    def add_association(self, association: ProjectRepositoryAssociation) -> None:
+        """Persist a new project-repository association."""
+
+    def save_association(self, association: ProjectRepositoryAssociation) -> None:
+        """Persist changes to an association."""
+
+    def get_association(self, association_id: UUID) -> ProjectRepositoryAssociation | None:
+        """Return an association by id."""
+
+    def associations_for_project(self, project_id: UUID) -> Sequence[ProjectRepositoryAssociation]:
+        """Return every association (active and closed) for a project."""
+
+    def active_association_for_repository(
+        self, repository_id: UUID
+    ) -> ProjectRepositoryAssociation | None:
+        """Return the active association for a repository, if any."""
+
+
+class ExecutionStatePort(Protocol):
+    """Read-only view of execution state owned by the orchestration capability."""
+
+    def project_has_active_executions(self, project_id: UUID) -> bool:
+        """Return whether a project has active executions."""
+
+    def repository_has_active_executions(self, repository_id: UUID) -> bool:
+        """Return whether a repository has active executions."""
+
+
+class ProjectCleanupPort(Protocol):
+    """Cleanup boundary for de-association and removal side effects."""
+
+    def revoke_repository_credentials(self, project_id: UUID, repository_id: UUID) -> None:
+        """Revoke credentials scoped to a project-repository association."""
+
+    def clean_repository_temporary_data(self, repository_id: UUID) -> None:
+        """Clean temporary execution data for a repository."""
+
+    def revoke_project_credentials(self, project_id: UUID) -> None:
+        """Revoke credentials scoped to a project."""
+
+    def clean_project_temporary_data(self, project_id: UUID) -> None:
+        """Clean temporary execution data for a project."""
 
 
 class AuditStore(Protocol):

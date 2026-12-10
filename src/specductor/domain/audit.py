@@ -58,9 +58,7 @@ def redact_value(value: object) -> object:
         redacted: dict[str, object] = {}
         for key, item in value.items():
             text_key = str(key)
-            redacted[text_key] = (
-                REDACTED if _SENSITIVE_KEY.search(text_key) else redact_value(item)
-            )
+            redacted[text_key] = REDACTED if _SENSITIVE_KEY.search(text_key) else redact_value(item)
         return redacted
     if isinstance(value, (list, tuple)):
         return [redact_value(item) for item in value]

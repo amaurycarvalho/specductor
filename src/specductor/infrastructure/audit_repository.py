@@ -77,9 +77,9 @@ class SqlAlchemyAuditStore:
             statement = statement.where(AuditRecordModel.occurred_at >= query.since)
         if query.until is not None:
             statement = statement.where(AuditRecordModel.occurred_at <= query.until)
-        statement = statement.order_by(
-            AuditRecordModel.occurred_at, AuditRecordModel.id
-        ).limit(query.limit)
+        statement = statement.order_by(AuditRecordModel.occurred_at, AuditRecordModel.id).limit(
+            query.limit
+        )
         return [_to_domain(model) for model in self._session.scalars(statement)]
 
     def dispose_expired(self, before: datetime) -> int:
