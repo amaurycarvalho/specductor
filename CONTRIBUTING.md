@@ -74,7 +74,49 @@ feat: add repository governance specification
 - Include the tests and documentation that each change calls for.
 - Keep execution workloads non-root and project-scoped, following the project's security requirements.
 - Use only fictitious project identifiers and non-sensitive portable values in examples.
-- Run the project's validation commands before opening a pull request. At the foundation stage, the authoritative validation is `openspec validate establish-specductor-foundation --strict`; build, test, and lint commands will be documented as implementation lands.
+- Run the project's validation commands before opening a pull request: `make quality-gate` for lint and tests, and `openspec validate <change> --strict` for the change you are implementing.
+
+### Makefile targets
+
+The repository provides a `Makefile` with the standard development commands. Run `make` or `make help` to list the available targets.
+
+| Target | Runs | Purpose |
+| --- | --- | --- |
+| `make lint` | `ruff format --check`, `ruff check`, `mypy` | Verify formatting, lint, and static typing. |
+| `make test` | `pytest` | Run the full test suite, including PostgreSQL-backed integration tests. |
+| `make build` | `uv build` | Build the source distribution and wheel into `dist/`. |
+| `make quality-gate` | `lint` then `test` | Run the required pre-merge checks. |
+| `make migrate` | `alembic upgrade head` | Apply all database migrations. |
+| `make revision m="..."` | `alembic revision --autogenerate` | Create a migration from model changes; review it before committing. |
+| `make downgrade` | `alembic downgrade -1` | Revert the most recent migration. |
+| `make migration-check` | `alembic upgrade head`, `alembic check` | Apply migrations and detect schema drift. |
+
+Run `make quality-gate` before opening a pull request. Integration tests use PostgreSQL: when `TEST_DATABASE_URL` is set they connect to that server, otherwise a bundled test server is started automatically.
+
+Database targets read `DATABASE_URL` (see `.env.example`) and should run against a local or disposable database. `make migration-check` upgrades to head and then compares the live schema with the SQLAlchemy metadata, so it needs an empty or already-migrated database. Integration tests already apply migrations to a clean PostgreSQL database, so schema changes stay verified in the normal gate.
+
+#### Docker Compose targets
+
+The full Compose profile is owned by `add-local-compose-deployment` and will run `control-plane`, `orchestrator`, `provisioner`, `postgres`, and `rabbitmq`; until that change lands, the repository Compose file defines only `postgres`. These targets wrap `docker compose`; commands marked with `s=<service>` accept an optional service filter.
+
+| Target | Runs | Purpose |
+| --- | --- | --- |
+| `make compose-pull` | `docker compose pull` | Pull the pinned service images. |
+| `make compose-build` | `docker compose build` | Build service images locally when a build or override exists. |
+| `make compose-up` | `docker compose up -d --wait` | Start the stack and wait for health checks. |
+| `make compose-down` | `docker compose down` | Stop the stack while keeping volumes. |
+| `make compose-reset` | `docker compose down -v` | Delete the stack and its volumes; requires `CONFIRM=1`. |
+| `make compose-ps` | `docker compose ps` | Show stack status. |
+| `make compose-logs` | `docker compose logs -f --tail=200` | Follow logs; optional `s=<service>`. |
+| `make compose-config` | `docker compose config` | Validate and print the resolved configuration. |
+| `make compose-restart` | `docker compose restart` | Restart services; optional `s=<service>`. |
+| `make compose-shell` | `docker compose exec <service> sh` | Open a shell; requires `s=<service>`. |
+| `make compose-exec` | `docker compose exec <service> sh -c ...` | Run a command; requires `s=<service>` and `c="<cmd>"`. |
+| `make db-shell` | `docker compose exec postgres psql` | Open psql in the `postgres` service. |
+| `make compose-migrate` | `docker compose run --rm control-plane alembic upgrade head` | Run migrations in a one-off `control-plane` container. |
+| `make dev-up` | `compose-pull`, then `compose-up` | Pull images and start the full stack. |
+
+`make compose-migrate` assumes the `control-plane` image includes the Alembic entrypoint. If it does not, run `make migrate` on the host with `DATABASE_URL` pointing at the Compose PostgreSQL service instead. `make compose-reset` is destructive because it deletes the platform and broker volumes.
 
 ### Pull-request checklist
 
