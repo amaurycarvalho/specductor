@@ -8,6 +8,13 @@ The platform is at its foundation stage. Runnable release assets will be publish
 
 [![Spec-Driven Development](https://img.shields.io/badge/SDD-OpenSpec-yellow)](openspec/specs/spec-driven-execution/spec.md)
 
+## Documentation
+
+- [Product Requirements (1-Pager)](docs/PRD.md)
+- [Specifications](openspec/specs/)
+- [Architecture Decision Records](docs/adrs/)
+- [Requests for Comments](docs/rfcs/)
+
 ## User
 
 If you want to download, install, use, or contribute to SpecDuctor without developing the platform:
