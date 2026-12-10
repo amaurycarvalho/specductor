@@ -15,10 +15,10 @@ The platform SHALL register each project as an independent ownership boundary wi
 - **WHEN** an authorized administrator registers a project
 - **THEN** the platform stores a distinct project record with its own configuration and policy references
 
-#### Scenario: Duplicate project identity
+#### Scenario: Duplicate project slug
 
-- **WHEN** an administrator registers a project whose identity already exists
-- **THEN** the platform rejects the duplicate registration without modifying the existing project
+- **WHEN** an administrator registers a project whose slug is already in use
+- **THEN** the platform rejects the registration without modifying the existing project
 
 ### Requirement: Repository association
 
@@ -33,6 +33,39 @@ The platform SHALL associate one or more repositories with a project and SHALL k
 
 - **WHEN** an administrator associates an additional repository with a project
 - **THEN** the platform records it under the same project without merging the two repositories
+
+### Requirement: Repository de-association
+
+The platform SHALL de-associate a repository from a project without deleting its canonical identity or history when the repository has no active executions and the project retains at least one repository while active or suspended.
+
+#### Scenario: De-associating a repository
+
+- **WHEN** an administrator de-associates a repository that has no active executions and another repository remains with the project
+- **THEN** the platform marks the repository detached, revokes its credentials, cleans its temporary data, and retains its history
+
+#### Scenario: De-association with active executions
+
+- **WHEN** an administrator de-associates a repository that has active executions
+- **THEN** the platform rejects the de-association and reports the active executions
+
+#### Scenario: De-associating the last repository
+
+- **WHEN** de-association would leave an active or suspended project with no repository
+- **THEN** the platform rejects the de-association
+
+### Requirement: Repository re-association
+
+The platform SHALL allow a detached repository to be associated with a project while preserving its canonical identity and prior history, and SHALL reject a repository actively associated with another project.
+
+#### Scenario: Re-associating a detached repository
+
+- **WHEN** an administrator associates a detached repository with a project
+- **THEN** the platform preserves its canonical identity, records the new association, and retains its prior history
+
+#### Scenario: Rejecting an actively associated repository
+
+- **WHEN** an administrator associates a repository that is actively associated with another project
+- **THEN** the platform rejects the association without modifying either project
 
 ### Requirement: Governed execution records
 
@@ -50,7 +83,7 @@ The platform SHALL record a governed execution request and execution session sco
 
 ### Requirement: Project-scoped persistent identity
 
-Every persistent record owned by this capability SHALL carry exactly one project identity.
+Every persistent record owned by a project SHALL carry exactly one project identity.
 
 #### Scenario: Listing project records
 
@@ -65,3 +98,8 @@ The platform SHALL require an authorized decision before removing a project and 
 
 - **WHEN** an administrator requests removal of a project with active executions
 - **THEN** the platform rejects the removal and reports the active executions
+
+#### Scenario: Removing a project with repositories
+
+- **WHEN** an authorized removal of a project succeeds
+- **THEN** the platform detaches all of its repositories and retains their history

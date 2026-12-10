@@ -41,21 +41,105 @@ Registration validates that referenced configuration and policy records exist an
 
 A project removal requires an authorized decision and is rejected while execution records are active. Removal is a governance action, not a cascade delete. Audit records remain available per `docs/misc/data-retention-and-recovery.md`.
 
+### 6. Configuration and policy references are typed and pinned
+
+A Project references configuration and policy by typed, versioned profile rather than inline values. The first registration profile requires four explicit references and derives the rest from a deployment default, while secret values always remain external references. Shared profile definitions are immutable and pinned per project so a profile update cannot silently change an existing project's authorization or execution behavior.
+
+| Reference type | Scope | First profile | Resolution |
+| --- | --- | --- | --- |
+| Specification-framework profile | Project | Required | Pinned profile; OpenSpec is the initial integration |
+| Agent/orchestrator profile | Project | Required | Pinned profile; Hermes Agent is the initial integration |
+| Execution-environment profile (image, mounts, egress, limits) | Project | Required | Pinned profile implementing `docs/misc/threat-model.md` |
+| Authorization/capability policy, including approval gates | Project | Required | Pinned policy profile |
+| Secret source and credential references | Project | Conditional; required when an execution needs a credential | Non-secret references resolved through `docs/rfcs/0002-secret-management-integration.md` |
+| Audit and retention policy | Project | Optional; deployment default | Default from `docs/misc/data-retention-and-recovery.md` |
+| VCS integration profile | Repository | Conditional; required when the GitHub integration is active | Pinned profile from `docs/misc/github-integration-permissions.md` |
+| CI/CD and registry profile | Project | Deferred | Owned by `add-ci-release-distribution` |
+| Tool and LLM provider profile | Project | Deferred; may inherit from the agent profile | Limited to genuine replacement seams |
+
+Registration fails closed when a required reference is missing or inconsistent. A project stores the pinned version of each selected profile, not a floating "latest".
+
+### 7. Repository transfer is deferred and history is snapshotted
+
+Repository ownership transfer is not implemented in this change. A Repository has a stable identity independent of its owner, and every execution and audit record stores the project identity in effect at creation rather than deriving it from the repository's current owner. This keeps historical records immutable and lets transfer be added later without a destructive migration.
+
+- The manual first-profile path is: remove the repository from project A (allowed only with no active executions, retaining history), then register it under project B.
+- A future transfer operation must be authorized, audited, guarded by the no-active-execution rule, and must never re-parent existing execution or audit records.
+- Queries must scope by the record's captured project identity, not by the repository's current owner.
+
+### 8. Project lifecycle is explicit and separate from execution lifecycle
+
+A Project has exactly one of four lifecycle states: `active`, `suspended`, `archived`, or `removed`. These states are distinct from execution, specification, Git, and delivery states. Registration enters `active`. Suspension blocks new executions but lets running executions finish; an authorized actor may still cancel or clean them up. Archival is operational retirement and requires no active executions. Removal produces a terminal tombstone and requires no active executions, an explicit confirmation, and authorization; the identity is reserved and never reused. Audit records survive every transition.
+
+| State | New executions | Running executions | Allowed transitions | Visibility | Data |
+| --- | --- | --- | --- | --- | --- |
+| `active` | allowed | allowed | suspend, archive, remove | default lists | complete |
+| `suspended` | blocked | finish; authorized cancel or cleanup | reactivate, archive, remove | default lists with flag | complete |
+| `archived` | blocked | none (precondition) | unarchive, remove | admin and audit only | complete, read-only |
+| `removed` | blocked | none (precondition) | none | audit only | tombstone plus audit; credentials revoked; temporary data cleaned |
+
+Allowed transitions:
+
+| From | To | Trigger | Guard |
+| --- | --- | --- | --- |
+| (new) | `active` | register | required references valid |
+| `active` | `suspended` | suspend | authorized decision; reason audited |
+| `suspended` | `active` | reactivate | authorized decision |
+| `active`, `suspended` | `archived` | archive | no active executions |
+| `archived` | `active` | unarchive | authorized decision |
+| `active`, `suspended`, `archived` | `removed` | remove | no active executions; explicit confirmation; authorization |
+
+Visibility and boundary rules:
+
+- Default listings and non-admin queries return `active` and `suspended`; `suspended` may carry a flag.
+- `archived` and `removed` are visible only to admin and audit queries.
+- Audit records and lifecycle transitions remain queryable in every state, including `removed`.
+- Repository associations persist across `suspended` and `archived`; on `removed` they become tombstones consistent with Decision 7.
+- `removed` is terminal; reopening requires a new identity. Direct `active -> removed` is allowed with confirmation, while archive-then-remove is the safer operator path.
+
+### 9. Identity is an opaque canonical id plus a mutable human slug
+
+A Project and a Repository each have an immutable, opaque canonical identifier (UUIDv7) used for foreign keys, events, and audit records. Human ergonomics come from a separate mutable locator, so renaming never changes the canonical id. The canonical id and retired slug of a `removed` project are never reused by default. Duplicate detection uses the human locator and the repository's external identity, not a client-supplied canonical id.
+
+- **Project:** `id` (UUIDv7, canonical), `slug` (globally unique, kebab-case, mutable with retained aliases), `display_name` (free text).
+- **Repository:** `id` (UUIDv7, canonical), `provider`, `external_id`, `locator` (mutable), `default_branch`, `primary`.
+- **Rename:** changing a project slug records an alias that resolves to the canonical id; a provider rename updates `locator` only.
+- **Usage:** APIs, events, and audit records use the canonical id; CLI and URLs may use the slug with alias resolution.
+- **Removal:** `removed` retires the canonical id and slug permanently by default, consistent with Decision 8.
+- **Duplicate detection:** a slug collision or a `(provider, external_id)` already associated with another project is rejected.
+
+### 10. Repository de-association is distinct from project removal
+
+De-associating (de-registering) a repository is a per-repository soft operation, not a delete and not a project removal. The Repository keeps its canonical `id`, `provider`, `external_id`, and history, and becomes `detached` so it can be re-associated under the manual transfer path of Decision 7. Project removal is project-wide and terminal (Decision 8) and detaches every repository.
+
+| Operation | Scope | Guard | Effect |
+| --- | --- | --- | --- |
+| detach repository | one repository | no active executions for that repository; the project retains at least one repository while `active` or `suspended` | association closes; status `detached`; credentials revoked; temporary data cleaned; hidden from default lists |
+| re-associate repository | one repository | repository is `detached` or new; `(provider, external_id)` is not actively associated elsewhere | association opens, preserving canonical identity and prior history |
+| remove project | whole project | no active executions in the project | project becomes `removed`; all repositories detach |
+
+- `(provider, external_id)` is unique only among active associations, so a detached repository can be re-bound without allowing two active owners.
+- De-association never deletes the repository; its execution, audit, log, and artifact history stays bound to the project identity captured at creation.
+- Re-association preserves the canonical `id`; the previous project keeps its historical records and the new project sees only executions created after re-association.
+- Credentials for a detached repository are revoked and its temporary workspaces, worktrees, caches, and non-retained logs are cleaned.
+
 ## Domain model
 
-- **Project** (aggregate root): identity, display name, configuration references, policy references, lifecycle state.
-- **Repository** (entity): identity, provider reference, default branch, primary flag; belongs to one Project.
+- **Project** (aggregate root): canonical `id` (UUIDv7), unique mutable `slug` with retained aliases, `display_name`, pinned configuration and policy profile selections, and lifecycle state (`active`, `suspended`, `archived`, or `removed`).
+- **Repository** (entity): canonical `id` (UUIDv7), `provider`, `external_id`, mutable `locator`, default branch, primary flag, and association status (`associated` or `detached`); has at most one active project association, with ownership transfer deferred.
 - **ExecutionRequest** (entity): authorized intent, project and repository references, capability references.
-- **ExecutionSession** (entity): bounded run, status, workspace reference, specification reference, evidence references.
+- **ExecutionSession** (entity): bounded run, status, workspace reference, specification reference, evidence references, and the project identity captured at creation.
 - **Workspace** and **Specification** references: external identifiers resolved by other capabilities.
 - **GitIssueRef** and **PullRequestRef** (value objects): external collaboration identifiers.
+- **ConfigurationProfileSelection** (value object): profile type, profile id, and pinned version resolved from deployment configuration.
 
 ## Data flow and failure behavior
 
-1. An administrator registers a project and its primary repository; validation fails closed on missing or inconsistent references.
+1. An administrator registers a project and its primary repository; validation fails closed on missing or inconsistent references and rejects a duplicate slug or a repository already associated with another project.
 2. An authorized execution request creates an execution record with project-scoped references.
 3. Session status and evidence references update the record; writes without project identity are rejected.
 4. Queries are filtered by project identity; ambiguous or missing identity returns an error rather than all projects.
+5. A repository is detached only when it has no active executions and the project retains at least one repository; detachment keeps its canonical identity and history for re-association.
 
 ## Risks / Trade-offs
 
@@ -72,5 +156,4 @@ A project removal requires an authorized decision and is rejected while executio
 
 ## Open Questions
 
-- Which configuration and policy reference types are required for the first registration profile?
-- Should repository transfer between projects be supported in the first implementation or deferred?
+None. The lifecycle, identity, and repository-association decisions above resolve the prior questions.
