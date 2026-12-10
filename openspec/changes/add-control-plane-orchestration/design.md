@@ -4,7 +4,9 @@
 
 The foundation makes the Control Plane the owner of execution state and treats Hermes Agent as an initial orchestration integration. This change defines the contract and lifecycle, adopts RabbitMQ as the initial asynchronous message broker for the MVP, and keeps any orchestrator from becoming authoritative. It builds on `add-project-registration` and feeds `add-restricted-execution-provisioning`.
 
-This change is the primary owner of the Control Plane–orchestration integration contract, event model, approval exchange, session recovery, adapter boundary, and the platform-owned messaging architecture. Other changes reference these contracts instead of redefining them.
+This change is the primary owner of the Control Plane–orchestration integration contract, event model, approval exchange, session recovery, adapter boundary, and the platform-owned messaging architecture. It is also the sole owner of Execution Request and Execution Session persistence and lifecycle. Other changes reference these contracts instead of redefining them.
+
+It consumes project, repository, and association references from `add-project-registration`, resolves pinned execution profiles through `add-configuration-profile-registry`, uses the shared actor context from `add-actor-identity-contract`, and records lifecycle and governance events through `add-audit-trail`. Project lifecycle state remains owned by `add-project-registration`; this change only reads it to enforce eligibility.
 
 The messaging architecture is part of the initial MVP design, not a future enhancement. RabbitMQ is the initial broker implementation, deployed as an independent service through Docker Compose, while PostgreSQL remains the authoritative source of platform state.
 
@@ -244,6 +246,24 @@ The same messaging layer supports Control Plane to provisioning, provisioning to
 ### 24. Messaging is observable
 
 Operators can observe broker availability, queue depth, publication failures, consumer processing failures, retry counts, dead-letter volume, Outbox backlog, Inbox processing status, processing latency, stale executions, and reconciliation activity. Messages and logs carry correlation identifiers so an execution can be traced across the Control Plane, RabbitMQ, Hermes adapter, Hermes, and the execution environment. Secrets and sensitive payload content are not logged. Concrete observability tooling is deferred to implementation; the operational requirements are explicit now.
+
+### 25. This change owns execution persistence and lifecycle
+
+Execution Request and Execution Session are persisted here, not in `add-project-registration`. Project registration defines only the project, repository, and association identifiers and the relationship those records reference. This change owns the execution tables, status transitions, scheduling, dispatch, recovery, reconciliation, and correlation. A second owner of execution persistence is rejected because it would create divergent lifecycle state.
+
+### 26. Project eligibility is enforced before acceptance and dispatch
+
+Before accepting or dispatching an execution, the Control Plane reads current project lifecycle and association state from `add-project-registration` and enforces eligibility:
+
+| Project condition | Execution effect |
+| --- | --- |
+| `active` | Eligible, subject to other policy |
+| `suspended` | New executions rejected; running executions may finish or be cancelled/cleaned up |
+| `archived` | New executions rejected |
+| `removed` | Not eligible for normal execution |
+| No primary active association | Operations requiring a primary repository are rejected |
+
+Eligibility is evaluated at the Control Plane authorization and dispatch boundary, not by Hermes or any orchestrator. The decision is recorded through the audit trail.
 
 ## State model
 

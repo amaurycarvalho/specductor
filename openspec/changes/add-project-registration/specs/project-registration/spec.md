@@ -2,141 +2,301 @@
 
 ## Purpose
 
-Defines how SpecDuctor registers independent projects, associates repositories, and records project-scoped governed execution records.
+Defines how SpecDuctor registers independent projects, keeps repository identity separate from project associations, pins configuration profiles, governs project lifecycle, and relates projects to execution records.
 
 ## ADDED Requirements
 
 ### Requirement: Independent project registration
 
-The platform SHALL register each project as an independent ownership boundary with project-scoped configuration, policy references, and governance records.
+The platform SHALL register each project as an independent ownership boundary with project-scoped configuration, policy selections, and governance records.
 
 #### Scenario: Registering a project
 
 - **WHEN** an authorized administrator registers a project
-- **THEN** the platform stores a distinct project record with its own configuration and policy references
+- **THEN** the platform stores a distinct project record with its own profile selections and lifecycle state
 
 #### Scenario: Duplicate project slug
 
 - **WHEN** an administrator registers a project whose slug is already in use
 - **THEN** the platform rejects the registration without modifying the existing project
 
-### Requirement: Repository association
+### Requirement: Repository identity independent of project
 
-The platform SHALL associate one or more repositories with a project and SHALL keep the project and repository as distinct records.
+The platform SHALL represent each repository as a canonical identity with its provider, external identifier, locator, and default branch, independent of any project association.
 
-#### Scenario: Initial single-repository project
+#### Scenario: Repository without an association
 
-- **WHEN** a project is registered under the initial profile
-- **THEN** the platform records one primary repository associated with the project
+- **WHEN** a repository identity exists with no active project association
+- **THEN** the platform retains the repository identity and its metadata
 
-#### Scenario: Adding a second repository
+#### Scenario: Duplicate repository identity
 
-- **WHEN** an administrator associates an additional repository with a project
-- **THEN** the platform records it under the same project without merging the two repositories
+- **WHEN** a repository identity with the same provider and external identifier is registered again
+- **THEN** the platform reuses or rejects the duplicate identity rather than creating a second canonical identity
 
-### Requirement: Repository de-association
+### Requirement: Project-repository association lifecycle
 
-The platform SHALL de-associate a repository from a project without deleting its canonical identity or history when the repository has no active executions and the project retains at least one repository while active or suspended.
+The platform SHALL model the project-repository relationship as an explicit association with an active or closed status, an association identifier, and start and end times.
+
+#### Scenario: Creating an association
+
+- **WHEN** an administrator associates a repository with a project
+- **THEN** the platform records an active association with a new association identifier
+
+#### Scenario: Closing an association
+
+- **WHEN** an administrator detaches a repository
+- **THEN** the platform closes the association, sets its end time, and retains the association history
+
+#### Scenario: Re-association creates a new record
+
+- **WHEN** a closed or detached repository is associated again
+- **THEN** the platform creates a new association record rather than reopening or reusing the closed one
+
+### Requirement: Single active association per repository
+
+A repository SHALL have at most one active project association at a time, and an association SHALL bind exactly one project and one repository.
+
+#### Scenario: Repository already actively associated
+
+- **WHEN** an administrator associates a repository that is already actively associated with another project
+- **THEN** the platform rejects the association without modifying either project
+
+#### Scenario: Re-binding a detached repository
+
+- **WHEN** an administrator associates a repository with no active association
+- **THEN** the platform creates a new active association without allowing two active owners
+
+### Requirement: Database-enforced association integrity
+
+PostgreSQL SHALL enforce at most one active association per repository, at most one active primary association per project, preservation of closed association history, and prevention of reopening or re-parenting of closed associations; application-level validation alone SHALL NOT be sufficient.
+
+#### Scenario: Rejecting a second active association
+
+- **WHEN** two active associations for the same repository are written
+- **THEN** PostgreSQL rejects the second even if application validation is bypassed or races
+
+#### Scenario: Rejecting a second active primary
+
+- **WHEN** two active primary associations for the same project are written
+- **THEN** PostgreSQL rejects the second
+
+#### Scenario: Closed history is immutable
+
+- **WHEN** a closed association is written or updated to reopen or re-parent it
+- **THEN** PostgreSQL prevents the change and the closed history is preserved
+
+### Requirement: Repository de-association guards
+
+The platform SHALL close a repository association only when the repository has no active executions, and de-association SHALL NOT delete the repository identity or its history.
 
 #### Scenario: De-associating a repository
 
-- **WHEN** an administrator de-associates a repository that has no active executions and another repository remains with the project
-- **THEN** the platform marks the repository detached, revokes its credentials, cleans its temporary data, and retains its history
+- **WHEN** an administrator de-associates a repository that has no active executions
+- **THEN** the platform closes the association, revokes its credentials, cleans temporary data, and retains the repository identity and history
 
 #### Scenario: De-association with active executions
 
 - **WHEN** an administrator de-associates a repository that has active executions
 - **THEN** the platform rejects the de-association and reports the active executions
 
-#### Scenario: De-associating the last repository
+### Requirement: Primary repository semantics
 
-- **WHEN** de-association would leave an active or suspended project with no repository
-- **THEN** the platform rejects the de-association
+The primary designation SHALL belong to an active association, a project SHALL have at most one primary among its active associations, and a project MAY temporarily have no primary when no active association remains.
 
-### Requirement: Repository re-association
+#### Scenario: Detaching a non-primary association
 
-The platform SHALL allow a detached repository to be associated with a project while preserving its canonical identity and prior history, and SHALL reject a repository actively associated with another project.
+- **WHEN** a non-primary association closes
+- **THEN** the existing primary association is unchanged
 
-#### Scenario: Re-associating a detached repository
+#### Scenario: Detaching the primary association
 
-- **WHEN** an administrator associates a detached repository with a project
-- **THEN** the platform preserves its canonical identity, records the new association, and retains its prior history
+- **WHEN** the primary association closes and another active association exists
+- **THEN** the platform promotes exactly one remaining active association
 
-#### Scenario: Rejecting an actively associated repository
+#### Scenario: No active association remains
 
-- **WHEN** an administrator associates a repository that is actively associated with another project
-- **THEN** the platform rejects the association without modifying either project
+- **WHEN** the last active association closes
+- **THEN** the project has no primary and operations requiring a primary are rejected
 
-### Requirement: Distinct project and execution domain concepts
+### Requirement: Deterministic primary promotion
 
-The platform SHALL model Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request as distinct concepts with explicit relationships, and SHALL NOT conflate them.
+Primary promotion SHALL be deterministic and auditable: the platform SHALL choose the remaining active association with the earliest start time, breaking ties by the lexicographically smallest repository canonical identifier, and SHALL record the promotion.
 
-#### Scenario: Distinguishing execution concepts
+#### Scenario: Promoting by earliest start
 
-- **WHEN** an authorized execution is recorded
-- **THEN** the platform stores an Execution Request and Execution Session with workspace and specification references without representing any of them as a GitHub Issue or Pull Request
+- **WHEN** the primary association closes and remaining active associations have different start times
+- **THEN** the association with the earliest start time becomes primary
 
-#### Scenario: Multiple repositories per project
+#### Scenario: Promoting by identifier tie-break
 
-- **WHEN** a project owns more than one repository
-- **THEN** the platform keeps each repository as a distinct record under the same project
+- **WHEN** remaining active associations share the earliest start time
+- **THEN** the association with the lexicographically smallest repository canonical identifier becomes primary
 
-### Requirement: Orchestration runtime session is a correlated reference
+#### Scenario: Auditing the promotion
 
-The platform SHALL treat an orchestration runtime session identity as an attribute correlated through the Control Plane integration contract, not as the authoritative Execution Session record.
+- **WHEN** the platform promotes a primary association
+- **THEN** it records the promotion in the audit trail
 
-#### Scenario: Replacing the orchestration runtime
+### Requirement: Pinned configuration profile selections
 
-- **WHEN** a project changes its orchestration runtime
-- **THEN** the platform retains its Execution Request, Execution Session, workspace, evidence, and audit records
+A project SHALL reference configuration and policy profiles through typed, pinned selections from the configuration profile registry and SHALL NOT inline profile values or use a floating reference.
 
-### Requirement: Governed execution records
+#### Scenario: Storing a selection
 
-The platform SHALL record a governed execution request and execution session scoped to exactly one project and repository, with references to its workspace and specification.
+- **WHEN** an administrator selects a profile for a project
+- **THEN** the platform stores the profile type, profile identity, and exact version
 
-#### Scenario: Recording an execution request
+#### Scenario: Floating reference
 
-- **WHEN** an authorized execution request is accepted for a project
-- **THEN** the platform persists the request and its session with project, repository, workspace, and specification references
+- **WHEN** a selection does not pin an explicit profile version
+- **THEN** the platform rejects it
 
-#### Scenario: Execution record without project
+### Requirement: Registration fails closed on invalid references
 
-- **WHEN** an execution record is created without a project identity
-- **THEN** the platform rejects the record
+Project registration SHALL require the four initial profile selections to resolve and SHALL reject registration when a required selection is missing, unresolvable, or inconsistent.
 
-### Requirement: Messaging correlation identity
+#### Scenario: Missing required selection
 
-The platform SHALL expose stable canonical project, repository, execution request, and execution session identifiers for asynchronous message correlation, and SHALL NOT introduce broker-specific concepts into the project domain model.
+- **WHEN** a registration omits a required profile selection
+- **THEN** the platform rejects the registration
 
-#### Scenario: Correlating an asynchronous message
+#### Scenario: Unresolvable selection
 
-- **WHEN** an asynchronous platform operation references a project or execution
-- **THEN** it can use the stable canonical identifiers rather than a mutable slug or locator
+- **WHEN** a required selection does not resolve to a known, valid profile version
+- **THEN** the platform rejects the registration and reports the invalid reference
 
-#### Scenario: Keeping the domain broker-neutral
+### Requirement: Project lifecycle states
+
+A project SHALL have exactly one lifecycle state among `active`, `suspended`, `archived`, and `removed`, distinct from execution, specification, Git, and delivery states.
+
+#### Scenario: Initial state
+
+- **WHEN** a project is registered
+- **THEN** its lifecycle state is `active`
+
+#### Scenario: States are distinct
+
+- **WHEN** an execution, specification, or Git state changes
+- **THEN** the project lifecycle state is not changed implicitly
+
+### Requirement: Authorized lifecycle transitions
+
+Lifecycle transitions SHALL follow the allowed transitions and SHALL require an authorized actor context and the stated guards.
+
+#### Scenario: Suspending a project
+
+- **WHEN** an authorized actor suspends an active project
+- **THEN** the platform moves it to `suspended` and records the reason
+
+#### Scenario: Invalid transition
+
+- **WHEN** a requested transition is not allowed from the current state
+- **THEN** the platform rejects it without changing state
+
+#### Scenario: Archiving with active executions
+
+- **WHEN** an administrator archives a project that has active executions
+- **THEN** the platform rejects the archive and reports the active executions
+
+### Requirement: Project lifecycle visibility
+
+The platform SHALL limit default listings to `active` and `suspended` projects and SHALL expose `archived` and `removed` projects only to authorized admin and audit queries.
+
+#### Scenario: Default listing
+
+- **WHEN** a non-admin lists projects
+- **THEN** the result excludes `archived` and `removed` projects
+
+#### Scenario: Audit visibility
+
+- **WHEN** an authorized audit query runs
+- **THEN** it can include `archived` and `removed` projects and their lifecycle records
+
+### Requirement: Idempotent lifecycle transitions
+
+Repeating a completed lifecycle transition with the same actor and intent SHALL NOT produce a duplicate state change or audit event.
+
+#### Scenario: Repeating a transition
+
+- **WHEN** a completed lifecycle transition is requested again for the same transition and intent
+- **THEN** the platform reports the existing outcome without a duplicate effect
+
+### Requirement: Lifecycle audit
+
+Every lifecycle transition and primary promotion SHALL be recorded in the audit trail with the initiating actor context.
+
+#### Scenario: Recording a transition
+
+- **WHEN** a lifecycle transition succeeds
+- **THEN** the platform records an audit event with the actor context and outcome
+
+### Requirement: Execution relationship references
+
+Execution records SHALL reference the project, repository identity, and association by canonical identifier, and SHALL keep workspace, specification, GitHub issue, and pull request as external references distinct from project records.
+
+#### Scenario: Referencing execution context
+
+- **WHEN** an execution record is created by its owning capability
+- **THEN** it references the project, repository, and association by canonical identifier
+
+#### Scenario: Git references are not records
+
+- **WHEN** a GitHub issue or pull request is linked to an execution
+- **THEN** the platform keeps it as an external reference rather than a project or execution record substitute
+
+### Requirement: Canonical identifiers for correlation
+
+The platform SHALL expose stable canonical project, repository, and association identifiers for correlation and SHALL NOT introduce broker-specific concepts into the project domain model.
+
+#### Scenario: Correlating an operation
+
+- **WHEN** an asynchronous platform operation references a project or repository
+- **THEN** it can use the canonical identifier rather than a mutable slug or locator
+
+#### Scenario: Broker-neutral domain
 
 - **WHEN** the project domain model is defined
 - **THEN** it contains no RabbitMQ, exchange, queue, routing-key, Outbox, or Inbox concepts
 
 ### Requirement: Project-scoped persistent identity
 
-Every persistent record owned by a project SHALL carry exactly one project identity.
+Every persistent record owned by a project SHALL carry exactly one project identity, and project queries SHALL return only records for the requested project.
 
 #### Scenario: Listing project records
 
-- **WHEN** a query reads projects, repositories, or execution records for a project
+- **WHEN** a query reads project-owned records for a project
 - **THEN** the platform returns only records belonging to that project
+
+#### Scenario: Missing project identity
+
+- **WHEN** a project-owned record is written without a project identity
+- **THEN** the platform rejects the write
 
 ### Requirement: Safe project removal
 
-The platform SHALL require an authorized decision before removing a project and SHALL NOT remove a project that owns active execution records.
+Project removal SHALL require an authorized decision and SHALL be rejected while the project has active executions, and removal SHALL NOT delete repository identities or association history.
 
-#### Scenario: Removing a project with active executions
+#### Scenario: Removal with active executions
 
 - **WHEN** an administrator requests removal of a project with active executions
 - **THEN** the platform rejects the removal and reports the active executions
 
-#### Scenario: Removing a project with repositories
+#### Scenario: Removal preserves identity and history
 
-- **WHEN** an authorized removal of a project succeeds
-- **THEN** the platform detaches all of its repositories and retains their history
+- **WHEN** an authorized removal succeeds
+- **THEN** the platform closes active associations and retains repository identities, association history, and audit evidence
+
+### Requirement: Removed identity is terminal
+
+A removed project SHALL be terminal for its operational identity, and its canonical identifier and slug SHALL NOT be reused by default.
+
+#### Scenario: Reactivating a removed project
+
+- **WHEN** a caller requests a transition from `removed` to another state
+- **THEN** the platform rejects it
+
+#### Scenario: Reusing a removed identity
+
+- **WHEN** a registration attempts to reuse a removed project's canonical identifier or slug
+- **THEN** the platform rejects it by default

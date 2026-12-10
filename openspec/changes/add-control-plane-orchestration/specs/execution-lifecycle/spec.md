@@ -178,3 +178,59 @@ The Control Plane SHALL treat the orchestration runtime, coding agent, specifica
 
 - **WHEN** a project selects an approved alternative for a replaceable integration
 - **THEN** the Control Plane preserves its domain model, execution records, and lifecycle history
+
+### Requirement: Sole ownership of execution persistence
+
+The Control Plane SHALL own the persistence of Execution Request and Execution Session records and their lifecycle, and no other capability SHALL maintain a competing execution record.
+
+#### Scenario: Creating an execution
+
+- **WHEN** an authorized execution request is accepted
+- **THEN** this capability persists the Execution Request and Execution Session
+
+#### Scenario: No duplicate persistence
+
+- **WHEN** another capability references an execution
+- **THEN** it references the canonical execution identifiers without storing a second execution lifecycle
+
+### Requirement: Canonical execution references
+
+An execution record SHALL reference the project, repository identity, association, workspace, and specification by canonical identifier rather than by mutable slug or locator.
+
+#### Scenario: Binding execution context
+
+- **WHEN** the Control Plane creates or dispatches an execution
+- **THEN** the record references canonical project, repository, and association identifiers
+
+### Requirement: Project eligibility enforcement
+
+Before accepting or dispatching an execution, the Control Plane SHALL read current project lifecycle and association state and SHALL reject executions that the project state does not permit.
+
+#### Scenario: Suspended project
+
+- **WHEN** a new execution is requested for a `suspended` project
+- **THEN** the Control Plane rejects the request
+
+#### Scenario: Archived or removed project
+
+- **WHEN** an execution is requested for an `archived` or `removed` project
+- **THEN** the Control Plane rejects it as ineligible for normal execution
+
+#### Scenario: No primary repository
+
+- **WHEN** an operation requires a primary repository and the project has no primary active association
+- **THEN** the Control Plane rejects the operation
+
+### Requirement: Actor propagation and execution audit
+
+Execution acceptance, lifecycle transitions, approvals, and eligibility decisions SHALL carry the originating actor context and SHALL be recorded through the audit trail.
+
+#### Scenario: Recording an acceptance decision
+
+- **WHEN** the Control Plane accepts or rejects an execution
+- **THEN** it records the decision with the actor context and outcome in the audit trail
+
+#### Scenario: Asynchronous execution work
+
+- **WHEN** an execution operation crosses the messaging layer
+- **THEN** the originating actor context travels with it for attribution and later audit

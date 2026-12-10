@@ -9,8 +9,11 @@ The foundation requires a governed execution contract and keeps the Control Plan
 - Introduce the `execution-lifecycle` capability.
 - Introduce the `messaging-infrastructure` capability as a core part of the Control Plane.
 - Adopt a dedicated asynchronous message broker, with RabbitMQ as the initial implementation, as platform infrastructure in the initial MVP.
+- Own the persistence of Execution Request and Execution Session records and the execution lifecycle, so no other change duplicates them.
+- Enforce project eligibility before accepting or dispatching an execution, including `suspended`, `archived`, `removed`, and no-primary-repository conditions.
 - Define the versioned Control Plane–orchestration integration contract, its dispatch envelope, and its event model.
 - Define lifecycle states and transitions that remain distinct from specification, Git, and delivery states.
+- Propagate the shared actor context through asynchronous execution work and record execution lifecycle and governance events through the audit trail.
 - Define approval and clarification exchange, session management, idempotency, correlation, and recovery.
 - Define a platform-owned, versioned messaging contract for commands, events, and responses, independent of RabbitMQ-specific details.
 - Define the message envelope, schema versioning, and compatibility rules for independently deployed components.
@@ -35,4 +38,4 @@ None.
 
 ## Impact
 
-This change adds capability specifications, design, and implementation tasks for Control Plane lifecycle coordination, orchestration integration, and the platform messaging infrastructure. It depends on `add-project-registration` for the execution and project identifiers used for correlation and precedes `add-restricted-execution-provisioning`, which enforces the execution contract. It is the primary owner of both the Control Plane–orchestration contract and the platform messaging contract referenced by the provisioning, deployment, GitHub, and specification changes. RabbitMQ is an initial implementation of the broker, not a domain dependency, and PostgreSQL remains the authoritative state store. See `openspec/changes/establish-specductor-foundation/design.md` Decision 2 and `docs/adrs/0001-control-plane-execution-plane.md`.
+This change adds capability specifications, design, and implementation tasks for Control Plane lifecycle coordination, execution persistence, orchestration integration, and the platform messaging infrastructure. It depends on `add-project-registration` for project, repository, and association references; on `add-configuration-profile-registry` to resolve pinned execution profiles; on `add-actor-identity-contract` to attribute and propagate actors; and on `add-audit-trail` to record lifecycle and governance events. It is the sole owner of Execution Request and Execution Session persistence and lifecycle, and it precedes `add-restricted-execution-provisioning`, which enforces the execution contract. It is the primary owner of both the Control Plane–orchestration contract and the platform messaging contract referenced by the provisioning, deployment, GitHub, and specification changes. RabbitMQ is an initial implementation of the broker, not a domain dependency, and PostgreSQL remains the authoritative state store. See `openspec/changes/establish-specductor-foundation/design.md` Decision 2 and `docs/adrs/0001-control-plane-execution-plane.md`.

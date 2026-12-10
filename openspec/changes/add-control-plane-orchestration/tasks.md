@@ -43,7 +43,14 @@
 - [ ] 6.9 Implement messaging observability for broker availability, queue depth, publication and consumer failures, retry counts, dead-letter volume, Outbox backlog, Inbox status, processing latency, stale executions, and reconciliation activity with correlation identifiers and no secrets; verify an execution can be traced end to end.
 - [ ] 6.10 Implement the Hermes adapter translation between the platform messaging contract and the pinned Hermes protocol; verify dispatch and events flow through the messaging layer and Hermes is not made a direct RabbitMQ client.
 
-## 7. Validation
+## 7. Execution persistence, eligibility, and audit
 
-- [ ] 7.1 Add automated tests for authorization, transitions, event mapping, approvals, cancellation, reports, idempotency, Outbox and Inbox reliability, retry and dead-letter handling, reconciliation, recovery, and adapter replacement; verify the suite passes.
-- [ ] 7.2 Run `openspec validate add-control-plane-orchestration --strict` and verify the change validates.
+- [ ] 7.1 Persist Execution Request and Execution Session records with canonical project, repository, association, workspace, and specification references; verify no other capability maintains a competing execution record.
+- [ ] 7.2 Enforce project eligibility before acceptance and dispatch by reading project lifecycle and association state; verify `suspended`, `archived`, `removed`, and no-primary cases are rejected.
+- [ ] 7.3 Propagate the originating actor context across asynchronous execution work and record acceptance, lifecycle, approval, and eligibility decisions through the audit trail; verify each record carries the actor context.
+- [ ] 7.4 Verify project registration owns lifecycle and association state while this change only reads it for eligibility, with no duplicated tables or application services.
+
+## 8. Validation
+
+- [ ] 8.1 Add automated tests for authorization, transitions, event mapping, approvals, cancellation, reports, idempotency, Outbox and Inbox reliability, retry and dead-letter handling, reconciliation, recovery, adapter replacement, execution persistence, eligibility, and actor/audit integration; verify the suite passes.
+- [ ] 8.2 Run `openspec validate add-control-plane-orchestration --strict` and verify the change validates.

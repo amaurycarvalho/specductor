@@ -28,4 +28,4 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the SDD lifecycle and post-merge workflow. It implements the `spec-driven-execution` post-merge requirement and the `CONTRIBUTING.md` synchronization guidance, and it is referenced by `add-github-governance-integration` and `add-contribution-workflow-enforcement` for archival and specification authority.
+This change adds a capability specification, design, and implementation tasks for the SDD lifecycle and post-merge workflow. It implements the `spec-driven-execution` post-merge requirement and the `CONTRIBUTING.md` synchronization guidance, and it is referenced by `add-github-governance-integration` and `add-contribution-workflow-enforcement` for archival and specification authority. It resolves the specification-framework profile selection through `add-configuration-profile-registry`.

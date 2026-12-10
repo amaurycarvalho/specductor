@@ -13,6 +13,7 @@ SpecDuctor must publish runnable, traceable releases without letting pull-reques
 - Define release publication of versioned `linux/amd64` and `linux/arm64` platform images, execution images, digests, and deployment bundles under `ghcr.io/<owner>/specductor`.
 - Support Windows and macOS users through compatible Linux-container runtimes rather than native platform images.
 - Record the required RabbitMQ version in the release record and document platform-to-broker compatibility expectations.
+- Define the CI/CD and registry profile category through the shared `add-configuration-profile-registry`.
 - Define release traceability to source revision and version with maturity-gated supply-chain evidence, including build provenance, SBOM, vulnerability scanning, and signing where supported.
 
 ## Capabilities

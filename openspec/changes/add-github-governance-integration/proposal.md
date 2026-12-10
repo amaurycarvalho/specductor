@@ -28,4 +28,4 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the initial GitHub integration. It depends on `add-project-registration` and `add-control-plane-orchestration`, consumes the platform messaging contract for webhook processing, references `add-spec-synchronization` for archival and delivery completion, and uses the permission and evidence policy in `docs/misc/github-integration-permissions.md`.
+This change adds a capability specification, design, and implementation tasks for the initial GitHub integration. It depends on `add-project-registration` and `add-control-plane-orchestration`, consumes the platform messaging contract for webhook processing, references `add-spec-synchronization` for archival and delivery completion, and uses the permission and evidence policy in `docs/misc/github-integration-permissions.md`. It attributes webhook and governance actions through `add-actor-identity-contract`, records them through `add-audit-trail`, and resolves the pinned VCS integration profile through `add-configuration-profile-registry`.

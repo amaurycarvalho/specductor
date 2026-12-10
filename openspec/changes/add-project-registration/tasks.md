@@ -1,41 +1,48 @@
 # Tasks
 
-## 1. Project domain
+## 1. Project, repository identity, and associations
 
-- [x] 1.1 Define the Project aggregate and Repository entity with canonical UUIDv7 ids, a mutable project slug with retained aliases, and repository `provider`/`external_id`/`locator`; verify a duplicate project slug and an actively associated repository are rejected.
-- [ ] 1.2 Implement project registration validation against configuration and policy references; verify missing references fail closed.
-- [ ] 1.3 Implement the single-primary-repository profile while preserving the multi-repository association model; verify a second repository can be associated without merging records.
-- [ ] 1.4 Implement repository association status and partial uniqueness of `(provider, external_id)` among active associations; verify a detached repository can be re-bound without allowing two active owners.
+- [ ] 1.1 Define the Project aggregate with canonical UUIDv7 id, mutable slug, retained aliases, display name, profile selections, and lifecycle state; verify a duplicate project slug and an alias collision are rejected.
+- [ ] 1.2 Define Repository as a canonical identity independent of any project (provider, external identifier, locator, default branch, metadata); verify `(provider, external_id)` uniqueness and that a repository can exist with no active association.
+- [ ] 1.3 Define ProjectRepositoryAssociation with id, project, repository, `active`/`closed` status, start and end times, and primary flag; verify a closed association is never reopened and re-association creates a new record.
+- [ ] 1.4 Enforce one active association per repository and at most one active primary association per project with PostgreSQL constraints, not application validation alone; verify the database rejects two active owners, two primaries, or a reopened/re-parented closed association.
+- [ ] 1.5 Implement deterministic primary promotion (earliest start time, then smallest repository canonical id) and record it; verify promotion is reproducible and audited.
 
-## 2. Project lifecycle
+## 2. Configuration profile selections
 
-- [ ] 2.1 Implement the four lifecycle states (`active`, `suspended`, `archived`, `removed`) and the guarded transitions from Decision 8; verify invalid transitions are rejected and each transition is audited.
-- [ ] 2.2 Implement suspension: block new executions while letting running executions finish or be cancelled or cleaned up by an authorized actor; verify new execution requests are rejected in `suspended`.
-- [ ] 2.3 Implement archive and unarchive requiring no active executions; verify archive is rejected with active executions and unarchive returns the project to `active` under authorization.
-- [ ] 2.4 Implement visibility rules: default lists show `active` and `suspended`, admin and audit queries include `archived` and `removed`, and audit/lifecycle transitions stay queryable in every state.
-- [ ] 2.5 Verify `removed` is terminal and its canonical id and slug are never reused; verify no transition returns a `removed` project to `active`.
+- [ ] 2.1 Store pinned `ConfigurationProfileSelection` references resolved through `add-configuration-profile-registry`; verify a floating or unversioned selection is rejected.
+- [ ] 2.2 Validate the four required selections and fail closed on missing, unresolvable, or inconsistent references; verify registration is rejected with the invalid reference reported.
 
-## 3. Execution records
+## 3. Project lifecycle
 
-- [ ] 3.1 Implement project-scoped Execution Request and Execution Session records with workspace and specification references; verify a record without project identity is rejected.
-- [ ] 3.2 Implement project-scoped queries; verify a query returns only records for the requested project.
-- [ ] 3.3 Record Git Issue and Pull Request references as external attributes; verify they do not replace execution records.
-- [ ] 3.4 Record an orchestration runtime session identity as a correlated attribute, not as the Execution Session record; verify replacing the runtime preserves execution and audit records.
-- [ ] 3.5 Verify Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request remain distinct records with explicit references.
-- [ ] 3.6 Expose stable canonical identifiers for message correlation and verify the project domain model contains no broker-specific concepts; verify an asynchronous operation can correlate by canonical identifier rather than a mutable slug or locator.
+- [ ] 3.1 Implement the four lifecycle states and the guarded transitions from `design.md`; verify invalid transitions are rejected and every transition is audited.
+- [ ] 3.2 Implement suspension (block new executions, allow running executions to finish or be cancelled/cleaned up); verify new execution eligibility is denied in `suspended`.
+- [ ] 3.3 Implement archive and unarchive requiring no active executions; verify archive is rejected with active executions and unarchive returns the project to `active`.
+- [ ] 3.4 Implement visibility: default lists show `active` and `suspended`, admin and audit queries include `archived` and `removed`, and lifecycle records remain queryable in every state.
+- [ ] 3.5 Verify `removed` is terminal and its canonical id and slug are never reused by default; verify no transition returns a `removed` project to another state.
+- [ ] 3.6 Make lifecycle transitions idempotent; verify repeating a completed transition with the same actor and intent has no duplicate effect or audit event.
 
-## 4. Repository de-association
+## 4. Actor and audit integration
 
-- [ ] 4.1 Implement repository detach with the required guards: no active executions for that repository, and the project retains at least one repository while active or suspended; verify credentials are revoked, temporary data cleaned, and history retained.
-- [ ] 4.2 Implement re-association of a detached repository preserving its canonical id and prior history; verify re-association is rejected while the repository is actively associated with another project.
-- [ ] 4.3 Verify execution, audit, log, and artifact history stays bound to the project identity captured at creation across detach and re-association.
+- [ ] 4.1 Require a valid actor context for registration and every lifecycle transition; verify an operation without actor context is rejected or quarantined.
+- [ ] 4.2 Record lifecycle transitions and primary promotions through `add-audit-trail` with actor context and outcome; verify audit records are produced for each transition.
 
-## 5. Removal and retention
+## 5. De-association and removal
 
-- [ ] 5.1 Implement authorized project removal that rejects projects with active executions and detaches all repositories; verify the rejection reports the active executions and repository history is retained.
-- [ ] 5.2 Integrate audit and retention behavior with `docs/misc/data-retention-and-recovery.md`; verify audit records survive project removal.
+- [ ] 5.1 Implement association closure guarded by no active executions for the repository; verify credentials are revoked, temporary data cleaned, and repository identity and history retained.
+- [ ] 5.2 Implement re-association through a new association record preserving the repository canonical identity and prior history; verify the closed association is left untouched.
+- [ ] 5.3 Implement authorized project removal that rejects active executions, closes active associations, revokes credentials, and retains repository identities, association history, and audit evidence.
 
-## 6. Validation
+## 6. Execution relationship boundary
 
-- [ ] 6.1 Add automated tests for registration, association, lifecycle, detach/re-association, execution records, scoping, and removal; verify the suite passes.
-- [ ] 6.2 Run `openspec validate add-project-registration --strict` and verify the change validates.
+- [ ] 6.1 Expose canonical project, repository, and association identifiers and the execution relationship reference; verify execution records owned by `add-control-plane-orchestration` can reference them without duplicating persistence.
+- [ ] 6.2 Verify the project domain model contains no ExecutionRequest or ExecutionSession persistence and no broker-specific concepts.
+
+## 7. Migration
+
+- [ ] 7.1 Correct the initial migration `0001_project_registration.py` before the initial commit to separate canonical `repositories` from `project_repository_associations` with the required PostgreSQL-enforced uniqueness and closed-history constraints; verify it applies on a clean database and preserves initial ownership data.
+
+## 8. Validation
+
+- [ ] 8.1 Add automated tests for registration, repository identity, associations, primary promotion, profile selections, lifecycle, actor/audit integration, de-association, and removal; verify the suite passes.
+- [ ] 8.2 Run `openspec validate add-project-registration --strict` and verify the change validates.
