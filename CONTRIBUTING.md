@@ -42,6 +42,24 @@ Use a branch prefix that matches the Conventional Commits type, such as `feature
 - Required CI checks must pass before merge.
 - Only squash merges are allowed.
 
+### Agent branch and pull-request lifecycle Skill
+
+Agents using Codex or OpenCode must load and follow the shared `git-branch-pr-lifecycle` Skill (`.agents/skills/git-branch-pr-lifecycle/SKILL.md`) whenever its invocation policy applies. The Skill encodes how to create branches, prepare and update pull requests, synchronize published branches, complete a Squash and Merge, and review other open pull requests without producing history divergence.
+
+Loading the Skill is mandatory when:
+
+- creating a new working branch for an OpenSpec change or an independent development task;
+- preparing a branch for pull-request creation or updating an existing pull request;
+- rebasing or otherwise synchronizing a working branch with `origin/main`;
+- diagnosing branch divergence, duplicated commits, stale ancestry, or conflicts associated with Squash and Merge;
+- completing a pull-request merge and preparing the next development task;
+- reviewing the impact of a merged pull request on other open pull requests;
+- recovering from a branch that contains commits whose changes were already incorporated into `main` through squash merging.
+
+The Skill is not required for ordinary Git operations during implementation, such as inspecting files, checking diffs, staging changes, or committing work, unless one of the situations above applies. Explicit user instructions take precedence over automatic invocation; when they conflict with this policy, the agent must explain the implications rather than silently override either.
+
+The formal policy is recorded in [ADR-0003](docs/adrs/0003-git-branch-pr-lifecycle.md). The Skill is shared by Codex and OpenCode: do not copy it into `.codex/skills/`, `.opencode/skills/`, or another platform-specific directory, and do not let platform copies diverge without a demonstrated incompatibility recorded in the ADR.
+
 ### Commits and pull requests
 
 - Commit messages and pull-request titles follow [Conventional Commits](https://www.conventionalcommits.org/).
