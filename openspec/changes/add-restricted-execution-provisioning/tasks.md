@@ -23,6 +23,8 @@
 
 - [ ] 4.1 Implement deterministic, idempotent cleanup on completion, failure, cancellation, and interruption; verify temporary resources are removed.
 - [ ] 4.2 Implement orphan reconciliation and record incomplete cleanup as a recoverable incident.
+- [ ] 4.3 Perform credential revocation and physical cleanup for a de-association or removal only after the owning state transition commits; verify no irreversible cleanup precedes the commit.
+- [ ] 4.4 Keep logical de-association or removal distinct from physical cleanup and reconcile partial cleanup or revocation failures; verify idempotent retry and that pending or failed physical cleanup is tracked.
 
 ## 5. Asynchronous provisioning and messaging
 

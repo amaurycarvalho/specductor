@@ -62,6 +62,8 @@ Repository contents, specifications, GitHub issues, pull requests, comments, ext
 
 Every session has a cleanup policy executed on completion, failure, cancellation, or interruption. Cleanup is idempotent, and incomplete cleanup is a recorded recoverable incident. Temporary data is disposable per `docs/misc/data-retention-and-recovery.md`.
 
+Cleanup also respects the post-commit boundary owned by the state transition. Credential revocation and physical resource cleanup for a de-association or removal are requested only after the owning PostgreSQL state transition commits; the provisioner never performs irreversible cleanup that precedes the commit. The provisioner treats the logical de-association or removal, which is already committed, as distinct from physical cleanup, which may still be pending, retried, or partially failed. Partial failures are reconciled rather than reported as complete success, and cleanup commands arrive through the Outbox-backed durable asynchronous handoff, so a crash or unavailable broker does not lose the obligation.
+
 ### 10. Asynchronous provisioning uses the platform messaging contract
 
 The Control Plane and the restricted provisioner communicate asynchronously through the platform messaging contract owned by `add-control-plane-orchestration`. The command and event lifecycle covers at least:

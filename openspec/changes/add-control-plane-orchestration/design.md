@@ -173,7 +173,9 @@ These are domain-level names, not mandatory RabbitMQ routing keys or Hermes even
 
 ### 15. A standard envelope carries references, not authoritative records
 
-Every message carries a platform envelope independent of RabbitMQ metadata. Mandatory for all messages: `message_id`, `message_type`, `schema_version`, `occurred_at`, `producer`, and `payload`. Conditional when applicable: `published_at`, `correlation_id`, `causation_id`, `execution_id`, `project_id`, and `repository_id`. Identifiers reference authoritative records rather than duplicating them. Payloads never contain secrets, unrestricted credentials, or sensitive execution data.
+Every message carries a platform envelope independent of RabbitMQ metadata. Mandatory for all messages: `message_id`, `message_type`, `schema_version`, `occurred_at`, `producer`, and `payload`. Conditional when applicable: `published_at`, `correlation_id`, `causation_id`, `execution_id`, `project_id`, `repository_id`, and `actor_context`. Identifiers reference authoritative records rather than duplicating them. Payloads never contain secrets, unrestricted credentials, or sensitive execution data.
+
+When an operation requires attribution, the envelope carries the originating actor context by composing the shared `ActorContext` value object defined by the `actor-identity` contract rather than defining a second, independently evolving actor envelope. The actor context is embedded as-is, so there is one actor identity model. The envelope remains a platform contract independent of RabbitMQ, and `actor_context` is versioned together with the envelope `schema_version`. Correlation, causation, execution, project, and repository identifiers are preserved alongside it. Receiving an actor context over the messaging layer does not authenticate the actor and grants no permission: consumers rely on trusted Control Plane boundaries for identity establishment and authorization, and still evaluate policy before acting.
 
 ### 16. Schemas evolve compatibly across independently deployed components
 
@@ -264,6 +266,17 @@ Before accepting or dispatching an execution, the Control Plane reads current pr
 | No primary active association | Operations requiring a primary repository are rejected |
 
 Eligibility is evaluated at the Control Plane authorization and dispatch boundary, not by Hermes or any orchestrator. The decision is recorded through the audit trail.
+
+### 27. This change owns durable asynchronous handoff, including for audit
+
+Durable asynchronous handoff is owned here through the Transactional Outbox and Inbox described in Decisions 18 and 19. This includes required audit events and post-commit cleanup or revocation obligations produced by other capabilities:
+
+- A required audit event that must cross a PostgreSQL transaction or transport boundary is committed with its state change and an Outbox record, then published after commit, so it is not lost between the state change and asynchronous publication.
+- Post-commit cleanup or revocation obligations requested by `add-project-registration` and executed by provisioning use the same durable handoff, so a crash after commit or an unavailable broker does not lose the obligation.
+
+Correlation and causation identifiers are preserved across asynchronous processing. Recovery, bounded retries, idempotent consumption, and reconciliation are this change's responsibility. PostgreSQL remains authoritative and RabbitMQ remains transport; at-least-once delivery with idempotent consumers is provided and exactly-once delivery is not claimed. The audit trail and project registration reference this ownership rather than reimplementing it.
+
+An owning capability persists its obligation through a persistence port implemented by an infrastructure Outbox adapter that joins the owning unit of work and database transaction; it does not open an independent transaction and does not import this orchestration module or a broker library. The Outbox table, publisher, and delivery, retry, recovery, and reconciliation of committed records remain owned by infrastructure and orchestration.
 
 ## State model
 

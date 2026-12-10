@@ -36,7 +36,7 @@ The platform SHALL define its own versioned message contract independent of Rabb
 
 ### Requirement: Standard message envelope
 
-The platform SHALL carry every message in a standard envelope independent of RabbitMQ metadata, with mandatory fields `message_id`, `message_type`, `schema_version`, `occurred_at`, `producer`, and `payload`, and conditional fields `published_at`, `correlation_id`, `causation_id`, `execution_id`, `project_id`, and `repository_id` when applicable.
+The platform SHALL carry every message in a standard envelope independent of RabbitMQ metadata. Mandatory fields are `message_id`, `message_type`, `schema_version`, `occurred_at`, `producer`, and `payload`; conditional fields are `published_at`, `correlation_id`, `causation_id`, `execution_id`, `project_id`, `repository_id`, and `actor_context` when applicable.
 
 #### Scenario: Referencing rather than duplicating state
 
@@ -47,6 +47,30 @@ The platform SHALL carry every message in a standard envelope independent of Rab
 
 - **WHEN** a message is composed
 - **THEN** its payload does not contain secrets, unrestricted credentials, or sensitive execution data
+
+### Requirement: Actor context in the message envelope
+
+When an operation requires attribution, the envelope SHALL carry the originating actor context by composing the shared `ActorContext` value object from the `actor-identity` contract rather than defining a second actor envelope, and SHALL preserve correlation, causation, execution, project, and repository identifiers alongside it.
+
+#### Scenario: Carrying actor context for attribution
+
+- **WHEN** a message carries an operation that requires attribution
+- **THEN** its envelope carries the shared `ActorContext` value object along with the correlation, causation, execution, project, and repository identifiers
+
+#### Scenario: Single actor identity model
+
+- **WHEN** the orchestration envelope represents an actor
+- **THEN** it reuses the shared `ActorContext` contract and does not introduce a second, independently evolving actor-envelope model
+
+#### Scenario: Actor context versioning compatibility
+
+- **WHEN** the actor context is embedded in an envelope
+- **THEN** it is versioned with the envelope `schema_version` and evolves under the same major-version compatibility rules as the rest of the envelope
+
+#### Scenario: Receiving actor context is not authentication
+
+- **WHEN** a consumer receives an envelope containing an actor context
+- **THEN** it does not treat the actor context as proof of identity or authorization and relies on trusted Control Plane boundaries for identity establishment and authorization
 
 ### Requirement: Message schema versioning and compatibility
 
@@ -113,6 +137,30 @@ The platform SHALL make message consumption idempotent and, where a message caus
 
 - **WHEN** consumer processing fails before the transaction commits
 - **THEN** the message remains eligible for redelivery and no partial business effect is retained
+
+### Requirement: Durable handoff for asynchronous audit and post-commit obligations
+
+Orchestration SHALL own the durable asynchronous handoff for required audit events and for post-commit cleanup or revocation obligations produced by other capabilities, SHALL ensure such obligations are not lost between a PostgreSQL state change and asynchronous publication or dispatch, and SHALL provide recovery, bounded retries, idempotent handling, and reconciliation for them.
+
+#### Scenario: Audit event crosses an asynchronous boundary
+
+- **WHEN** a state change requires an audit event that is published asynchronously
+- **THEN** the audit intent is committed with the state change through the Outbox and published after commit, and a crash before publication does not lose it
+
+#### Scenario: Post-commit cleanup obligation
+
+- **WHEN** another capability commits a state transition that requires asynchronous cleanup or revocation
+- **THEN** the obligation is committed through the durable handoff and dispatched after commit, and a crash or unavailable broker does not lose it
+
+#### Scenario: Correlation across asynchronous audit processing
+
+- **WHEN** an audit event is processed asynchronously
+- **THEN** its correlation and causation relationships are preserved across the handoff and duplicate delivery is handled idempotently
+
+#### Scenario: No exactly-once claim for audit
+
+- **WHEN** asynchronous audit delivery guarantees are described
+- **THEN** they are stated as at-least-once with idempotent handling rather than exactly-once, with PostgreSQL authoritative and RabbitMQ as transport
 
 ### Requirement: External effects use identifiers and reconciliation
 

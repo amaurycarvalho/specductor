@@ -42,6 +42,8 @@
 - [ ] 6.8 Enforce messaging authorization and security: producers are authorized to publish, consumers validate against current state and policy, messages cannot grant permissions, components use separate least-privilege broker credentials, and broker interfaces stay internal; verify a message cannot grant an approval or capability.
 - [ ] 6.9 Implement messaging observability for broker availability, queue depth, publication and consumer failures, retry counts, dead-letter volume, Outbox backlog, Inbox status, processing latency, stale executions, and reconciliation activity with correlation identifiers and no secrets; verify an execution can be traced end to end.
 - [ ] 6.10 Implement the Hermes adapter translation between the platform messaging contract and the pinned Hermes protocol; verify dispatch and events flow through the messaging layer and Hermes is not made a direct RabbitMQ client.
+- [ ] 6.11 Compose the shared `ActorContext` into the platform envelope when attribution is required, preserving correlation, causation, execution, project, and repository identifiers and versioning the actor context with the envelope schema; verify a single actor identity model is used and that receiving an actor context does not authenticate the actor or grant permission.
+- [ ] 6.12 Implement orchestration-owned durable handoff for asynchronous audit events and for post-commit cleanup or revocation obligations produced by other capabilities; verify obligations are not lost between a PostgreSQL state change and publication, recovery and idempotent handling work, correlation and causation are preserved, and no exactly-once claim is made.
 
 ## 7. Execution persistence, eligibility, and audit
 
