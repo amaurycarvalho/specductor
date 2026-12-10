@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 def test_alembic_head_is_applied(session: Session) -> None:
     version = session.execute(text("select version_num from alembic_version")).scalar_one()
-    assert version == "0002_audit_trail"
+    assert version == "0003_profile_registry"
 
 
 def test_expected_tables_exist(session: Session) -> None:
@@ -12,9 +12,14 @@ def test_expected_tables_exist(session: Session) -> None:
         text("select tablename from pg_tables where schemaname = 'public'")
     ).scalars()
     tables = set(rows)
-    assert {"projects", "project_slugs", "repositories", "audit_records", "alembic_version"} <= (
-        tables
-    )
+    assert {
+        "projects",
+        "project_slugs",
+        "repositories",
+        "audit_records",
+        "configuration_profiles",
+        "alembic_version",
+    } <= tables
 
 
 def test_audit_append_only_triggers_exist(session: Session) -> None:
@@ -25,3 +30,16 @@ def test_audit_append_only_triggers_exist(session: Session) -> None:
         )
     ).scalars()
     assert {"audit_records_no_update", "audit_records_no_delete"} <= set(rows)
+
+
+def test_configuration_profile_immutability_triggers_exist(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select tgname from pg_trigger where not tgisinternal "
+            "and tgrelid = 'configuration_profiles'::regclass"
+        )
+    ).scalars()
+    assert {
+        "configuration_profiles_no_definition_update",
+        "configuration_profiles_no_delete",
+    } <= set(rows)

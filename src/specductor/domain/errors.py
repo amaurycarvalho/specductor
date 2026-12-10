@@ -77,3 +77,78 @@ class AuditAccessDeniedError(DomainError):
     def __init__(self, actor_id: object) -> None:
         super().__init__(f"Audit access denied for actor: {actor_id!r}")
         self.actor_id = actor_id
+
+
+class ProfileError(DomainError):
+    """Base class for configuration profile rule violations."""
+
+
+class UnknownProfileTypeError(ProfileError):
+    """Raised when a profile declares a type outside the supported categories."""
+
+    def __init__(self, value: object) -> None:
+        super().__init__(f"Unknown configuration profile type: {value!r}")
+        self.value = value
+
+
+class InvalidProfileDefinitionError(ProfileError):
+    """Raised when a profile definition violates its category schema."""
+
+    def __init__(self, field_errors: dict[str, str]) -> None:
+        details = "; ".join(f"{name}: {reason}" for name, reason in field_errors.items())
+        super().__init__(f"Invalid configuration profile definition: {details}")
+        self.field_errors = dict(field_errors)
+
+
+class InvalidProfileError(ProfileError):
+    """Raised when a profile identity, version, or metadata is invalid."""
+
+
+class InvalidProfileSelectionError(ProfileError):
+    """Raised when a pinned profile selection is missing or malformed."""
+
+
+class ProfileVersionAlreadyPublishedError(ProfileError):
+    """Raised when a profile version already exists and cannot be edited."""
+
+    def __init__(self, profile_type: object, profile_id: str, version: int) -> None:
+        super().__init__(
+            "Configuration profile version is already published and immutable: "
+            f"{profile_type!r}/{profile_id}/{version}"
+        )
+        self.profile_type = profile_type
+        self.profile_id = profile_id
+        self.version = version
+
+
+class ProfileNotFoundError(ProfileError):
+    """Raised when a referenced profile version is missing or unknown."""
+
+    def __init__(self, profile_type: object, profile_id: str, version: int) -> None:
+        super().__init__(
+            "Configuration profile version not found: "
+            f"{profile_type!r}/{profile_id}/{version}"
+        )
+        self.profile_type = profile_type
+        self.profile_id = profile_id
+        self.version = version
+
+
+class ProfileIncompatibleError(ProfileError):
+    """Raised when a profile's declared compatibility is not satisfied."""
+
+    def __init__(self, profile_type: object, profile_id: str, version: int) -> None:
+        super().__init__(
+            "Configuration profile is incompatible with the requesting context: "
+            f"{profile_type!r}/{profile_id}/{version}"
+        )
+
+
+class ProfileDeprecatedError(ProfileError):
+    """Raised when a deprecated profile version is blocked for a new selection."""
+
+    def __init__(self, profile_type: object, profile_id: str, version: int) -> None:
+        super().__init__(
+            "Configuration profile version is deprecated and not available for "
+            f"new selections: {profile_type!r}/{profile_id}/{version}"
+        )

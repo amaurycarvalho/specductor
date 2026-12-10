@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     text,
@@ -160,5 +161,44 @@ class AuditRecordModel(Base):
         CheckConstraint(
             "actor_type IN ('human', 'system', 'service')",
             name="ck_audit_records_actor_type",
+        ),
+    )
+
+
+class ConfigurationProfileModel(Base):
+    """Immutable, versioned configuration profile definition.
+
+    The composite primary key is the profile identity and version. Definition
+    content is immutable once published; only availability metadata may change.
+    """
+
+    __tablename__ = "configuration_profiles"
+
+    profile_type: Mapped[str] = mapped_column(String(50), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(63), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    definition: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    compatibility: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    availability_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'available'")
+    )
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deprecated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("ix_configuration_profiles_type_id", "profile_type", "profile_id"),
+        CheckConstraint("version >= 1", name="ck_configuration_profiles_version"),
+        CheckConstraint(
+            "availability_status IN ('available', 'deprecated')",
+            name="ck_configuration_profiles_availability",
+        ),
+        CheckConstraint(
+            "profile_type IN ('specification_framework', 'agent_orchestrator_runtime', "
+            "'execution_environment', 'authorization_policy')",
+            name="ck_configuration_profiles_type",
         ),
     )

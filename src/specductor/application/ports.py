@@ -7,6 +7,11 @@ from uuid import UUID
 
 from specductor.domain.actor import ActorContext
 from specductor.domain.audit import AuditEvent, AuditIncident, AuditQuery
+from specductor.domain.configuration_profile import (
+    AvailabilityStatus,
+    ConfigurationProfile,
+    ProfileType,
+)
 from specductor.domain.project import Project, ProjectSlug
 
 
@@ -60,3 +65,28 @@ class AuditAccessPolicy(Protocol):
 
     def is_authorized(self, actor: ActorContext) -> bool:
         """Return whether the actor may read audit records."""
+
+
+class ProfileStore(Protocol):
+    """Persistence port for immutable configuration profile versions."""
+
+    def add(self, profile: ConfigurationProfile) -> None:
+        """Publish a new immutable profile version."""
+
+    def get(
+        self, profile_type: ProfileType, profile_id: str, version: int
+    ) -> ConfigurationProfile | None:
+        """Return the exact profile version, or None when it does not exist."""
+
+    def list(self, profile_type: ProfileType | None = None) -> Sequence[ConfigurationProfile]:
+        """Return published profile versions, optionally filtered by type."""
+
+    def set_availability(
+        self,
+        profile_type: ProfileType,
+        profile_id: str,
+        version: int,
+        availability: AvailabilityStatus,
+        deprecated_at: datetime | None,
+    ) -> None:
+        """Update only the availability metadata of a published profile version."""
