@@ -4,6 +4,8 @@
 
 The foundation defines Project, Repository, Execution Request, Execution Session, Workspace, Specification, Git Issue, and Pull Request as distinct concepts. This change specifies how registration and the governed execution record domain persist those concepts. It builds on `openspec/changes/establish-specductor-foundation/specs/project-isolation/spec.md` and `docs/adrs/0001-control-plane-execution-plane.md`.
 
+Implementation follows `docs/adrs/0002-implementation-stack.md`: the Control Plane is Python with FastAPI, Pydantic v2, SQLAlchemy 2.x synchronous sessions, PostgreSQL via Psycopg 3, Alembic migrations, pytest, uv, Ruff, and mypy. The domain model is plain Python and does not depend on API schemas or SQLAlchemy.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -123,15 +125,29 @@ De-associating (de-registering) a repository is a per-repository soft operation,
 - Re-association preserves the canonical `id`; the previous project keeps its historical records and the new project sees only executions created after re-association.
 - Credentials for a detached repository are revoked and its temporary workspaces, worktrees, caches, and non-retained logs are cleaned.
 
+### 11. Implementation stack follows ADR-0002
+
+The domain model is plain Python, independent of both API schemas and SQLAlchemy. Application services define transaction boundaries; infrastructure maps the domain to PostgreSQL through SQLAlchemy 2.x with synchronous sessions; schema changes are Alembic migrations. FastAPI and Pydantic are limited to external interfaces and configuration. TDD, Ruff, mypy, and PostgreSQL-backed tests are required evidence for each task. See `docs/adrs/0002-implementation-stack.md`.
+
+### 12. Execution sessions reference, but do not depend on, an orchestration runtime session
+
+An ExecutionSession is the platform's managed lifecycle record. An orchestration runtime session identity, when present, is a correlated attribute supplied through the Control Plane integration contract owned by `add-control-plane-orchestration`; it is not the platform's source of truth and not the ExecutionSession itself. Replacing the orchestration runtime leaves ExecutionRequest, ExecutionSession, workspace, evidence, and audit records intact. Project and repository lifecycle state remain owned by this capability, while execution lifecycle state remains owned by `add-control-plane-orchestration`.
+
 ## Domain model
 
-- **Project** (aggregate root): canonical `id` (UUIDv7), unique mutable `slug` with retained aliases, `display_name`, pinned configuration and policy profile selections, and lifecycle state (`active`, `suspended`, `archived`, or `removed`).
-- **Repository** (entity): canonical `id` (UUIDv7), `provider`, `external_id`, mutable `locator`, default branch, primary flag, and association status (`associated` or `detached`); has at most one active project association, with ownership transfer deferred.
-- **ExecutionRequest** (entity): authorized intent, project and repository references, capability references.
-- **ExecutionSession** (entity): bounded run, status, workspace reference, specification reference, evidence references, and the project identity captured at creation.
-- **Workspace** and **Specification** references: external identifiers resolved by other capabilities.
-- **GitIssueRef** and **PullRequestRef** (value objects): external collaboration identifiers.
+The domain model keeps the following concepts distinct and does not conflate them:
+
+- **Project**: a logical software project managed by SpecDuctor and the aggregate root for ownership and governance. It has a canonical `id` (UUIDv7), unique mutable `slug` with retained aliases, `display_name`, pinned configuration and policy profile selections, and lifecycle state (`active`, `suspended`, `archived`, or `removed`).
+- **Repository**: a version-controlled source repository associated with a project. It has a canonical `id` (UUIDv7), `provider`, `external_id`, mutable `locator`, default branch, primary flag, and association status (`associated` or `detached`); it has at most one active project association, with ownership transfer deferred. A project may own multiple repositories even when the first profile supports one primary repository.
+- **ExecutionRequest** (entity): a request to perform an authorized unit of work; it records the intent, project and repository references, and capability references.
+- **ExecutionSession** (entity): a managed execution lifecycle associated with an orchestration runtime; it records a bounded run, status, workspace reference, specification reference, evidence references, and the project identity captured at creation.
+- **Workspace**: an isolated working environment associated with an execution; stored as an external identifier resolved by the provisioning capability.
+- **Specification**: the technical source of truth defining intended behavior and requirements; stored as an external identifier resolved by the specification-synchronization capability and referenced, not duplicated.
+- **GitIssueRef** (value object): a GitHub issue used for governance and tracking; an external collaboration identifier.
+- **PullRequestRef** (value object): a code integration and review artifact; an external collaboration identifier.
 - **ConfigurationProfileSelection** (value object): profile type, profile id, and pinned version resolved from deployment configuration.
+
+Git issues and pull requests are references and never substitutes for a project, specification, execution request, or execution session record.
 
 ## Data flow and failure behavior
 

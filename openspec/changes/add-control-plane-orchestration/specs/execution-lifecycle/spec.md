@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the Control Plane governed execution contract, lifecycle states, authorization, cancellation, status, evidence, and recovery semantics.
+Defines the Control Plane governed execution contract, integration contract with an orchestration runtime, lifecycle states, authorization, approvals, cancellation, status, evidence, session recovery, and adapter boundary.
 
 ## ADDED Requirements
 
@@ -68,3 +68,99 @@ The Control Plane SHALL remain the authoritative owner of execution state, and a
 
 - **WHEN** a project selects a different orchestrator integration
 - **THEN** the Control Plane retains the execution records and lifecycle history independent of the previous orchestrator
+
+### Requirement: Versioned integration contract
+
+The Control Plane SHALL interact with an orchestration runtime through a versioned platform integration contract that does not depend on runtime-specific protocol concepts.
+
+#### Scenario: Evolving the contract
+
+- **WHEN** the platform integration contract changes
+- **THEN** the change is versioned and the adapter maps the supported versions without changing the domain model
+
+### Requirement: Execution dispatch envelope
+
+The Control Plane SHALL dispatch an authorized execution request containing the execution identity, project and repository identity, workspace reference, requested operation, objective and specification references, authorized capabilities, constraints and policies, approval requirements, and correlation and tracing identifiers.
+
+#### Scenario: Dispatching an authorized execution
+
+- **WHEN** the Control Plane dispatches an authorized execution
+- **THEN** the dispatch contains only the authorized context and capabilities and never more than the Control Plane authorized
+
+### Requirement: Platform event classification and mapping
+
+The Control Plane SHALL distinguish transport or protocol events, platform execution lifecycle events, and business or governance decisions, and SHALL map runtime-specific events into stable platform-level events rather than exposing runtime event names as domain concepts.
+
+#### Scenario: Receiving a runtime-specific event
+
+- **WHEN** the adapter receives a runtime event that corresponds to an execution lifecycle change
+- **THEN** it maps the event into a platform-level event and the Control Plane evaluates the resulting transition
+
+#### Scenario: Receiving an unmapped runtime event
+
+- **WHEN** the adapter receives an event with no stable platform mapping
+- **THEN** the Control Plane records it as diagnostic evidence without changing lifecycle state
+
+### Requirement: Approval and clarification handling
+
+The Control Plane SHALL treat an approval or clarification request from the orchestration runtime as a request, SHALL evaluate authorization and governance requirements, SHALL persist the decision, and only then communicate the authorized decision back through the adapter.
+
+#### Scenario: Requesting approval
+
+- **WHEN** the orchestration runtime requests approval for a privileged operation
+- **THEN** the Control Plane evaluates and persists the decision and the adapter returns only the authorized decision
+
+#### Scenario: Self-approval attempt
+
+- **WHEN** a runtime request implies or asserts its own approval
+- **THEN** the Control Plane does not treat the assertion as approval and requires the configured governance decision
+
+### Requirement: Session management and recovery
+
+The Control Plane SHALL persist enough execution state to recover or reconcile an execution across session creation, activation, resumption, runtime disconnection, Control Plane restart, and orchestration runtime restart without relying exclusively on a live runtime session.
+
+#### Scenario: Recovering after a runtime restart
+
+- **WHEN** the orchestration runtime restarts during an active execution
+- **THEN** the Control Plane reconciles the execution from persisted state and records the outcome or a recoverable incident
+
+#### Scenario: Recovering after a Control Plane restart
+
+- **WHEN** the Control Plane restarts
+- **THEN** it reconstructs execution state from persistence rather than from in-memory session state
+
+### Requirement: Idempotent and correlated event handling
+
+The Control Plane SHALL correlate events by execution and attempt identity, SHALL process duplicate or delayed events idempotently, and SHALL record lost or missing delivery for reconciliation.
+
+#### Scenario: Receiving a duplicate event
+
+- **WHEN** the Control Plane receives the same event more than once for the same execution and attempt
+- **THEN** it converges to the same state without duplicating effects or transitions
+
+### Requirement: Orchestration adapter boundary
+
+The Control Plane SHALL implement orchestration through an adapter that belongs to its integration layer, isolates runtime-specific protocol and session behavior, and implements a platform-owned orchestration interface so the domain layer does not depend on Hermes APIs.
+
+#### Scenario: Replacing the orchestration adapter
+
+- **WHEN** a different orchestration runtime implements the platform interface
+- **THEN** the Control Plane replaces the adapter without changing its domain model or execution records
+
+### Requirement: Runtime protocol homologation
+
+The integration SHALL be homologated against a pinned orchestration-runtime version before implementation, verifying protocol compatibility, authentication, session behavior, cancellation, approvals, event delivery, and recovery.
+
+#### Scenario: Unverified capability
+
+- **WHEN** a runtime capability is described only in documentation and not verified against the pinned version
+- **THEN** the design does not assume the capability and the integration does not depend on it
+
+### Requirement: Replaceable technology integrations
+
+The Control Plane SHALL treat the orchestration runtime, coding agent, specification framework, and model provider as replaceable integrations and SHALL NOT make Hermes, OpenCode, OpenSpec, or DeepSeek a permanent architectural dependency.
+
+#### Scenario: Changing a replaceable integration
+
+- **WHEN** a project selects an approved alternative for a replaceable integration
+- **THEN** the Control Plane preserves its domain model, execution records, and lifecycle history

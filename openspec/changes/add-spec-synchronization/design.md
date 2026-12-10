@@ -4,20 +4,27 @@
 
 `CONTRIBUTING.md` and the foundation's `spec-driven-execution` delta require that `openspec/specs/` reflect only merged behavior and be synchronized deterministically after merge. This change implements that flow.
 
+This change is the primary owner of the SDD lifecycle, specification authority, specification-framework integration, phase transitions, archival, and traceability. It also owns the deterministic post-merge synchronization of deltas into main specifications.
+
 ## Goals / Non-Goals
 
 **Goals:**
 
+- Define the SDD lifecycle and its relationship to platform execution and governance.
+- Keep the SDD framework configurable and replaceable.
 - Synchronize deltas only after a squash merge into `main`.
 - Make synchronization deterministic and idempotent.
 - Fail safely and support re-running.
 - Keep unmerged deltas out of main specs.
+- Preserve traceability from execution to specification, implementation, pull request, verification, integration, and archival.
 
 **Non-Goals:**
 
 - Archive changes automatically without review.
 - Derive main specs from unmerged branches.
 - Replace `openspec archive` where an explicit archive decision is required.
+- Make OpenSpec an immutable platform dependency.
+- Treat archival as equivalent to final delivery completion.
 
 ## Decisions
 
@@ -41,6 +48,32 @@ Running the flow for a commit whose deltas are already synchronized produces no 
 
 Failures are reported with the change name, commit, and reason, and remain visible until resolved. Recovery is a re-run, optionally with an explicit operator action, never manual reconstruction from memory.
 
+### 6. The SDD lifecycle is explicit and framework-neutral
+
+Specification-driven development remains the central execution methodology. The platform distinguishes specification authoring and refinement, validation, implementation, verification, integration, and archival. The selected SDD framework is configurable and replaceable.
+
+For the initial OpenSpec integration, the expected lifecycle is `explore -> propose -> apply -> verify -> archive`. The platform defines how these framework-specific phases relate to its own execution and governance lifecycle rather than equating them:
+
+| SDD phase | Platform relationship |
+| --- | --- |
+| explore | Pre-specification investigation; no execution authorization by itself |
+| propose | Produces specification artifacts; a Control Plane execution may be requested after authorization |
+| apply | Maps to an authorized execution session and implementation work |
+| verify | Maps to verification evidence evaluated by the Control Plane |
+| archive | Post-integration specification retirement, distinct from final delivery completion |
+
+### 7. Phase transitions require Control Plane authorization
+
+A GitHub label, pull-request state, or framework command does not automatically authorize an SDD phase transition. The Control Plane enforces the relevant authorization and lifecycle rules. Framework-specific phases are recorded as specification references and evidence, not as implicit platform authority.
+
+### 8. Archival is distinct from final delivery completion
+
+Specification archival is the retirement of an accepted specification or change from active use. Final delivery completion is a Control Plane decision that the execution, verification, integration, and evidence satisfy the project's policy. Where archival is required after integration, it occurs only after the appropriate merge and verification conditions are satisfied. Archival does not by itself complete delivery, and completion does not automatically archive.
+
+### 9. Traceability spans the whole delivery chain
+
+The platform preserves traceability between execution requests, specifications and changes, implementation commits, pull requests, verification results, integration outcomes, and archival evidence. Each link is an explicit reference, not an inferred equivalence.
+
 ## Flow
 
 1. Trigger on a push to `main`.
@@ -56,6 +89,7 @@ Failures are reported with the change name, commit, and reason, and remain visib
 - Validation failure: abort before writing.
 - Write failure: abort and preserve the previous state.
 - A reported failure is retried by re-running the same deterministic step.
+- An archival request that lacks merge or verification evidence is rejected and recorded.
 
 ## Risks / Trade-offs
 
@@ -63,10 +97,14 @@ Failures are reported with the change name, commit, and reason, and remain visib
 - [Two changes in one merge] → Process each contained change deterministically or refuse if ambiguous.
 - [Automation becomes an unreviewed authority] → Validate and report; keep archive as a separate explicit decision.
 - [Tool version drift] → Pin the OpenSpec version used by the workflow.
+- [Framework lock-in] → Keep the lifecycle mapping framework-neutral and the framework configurable.
+- [Archival mistaken for completion] → Keep archival and delivery completion as distinct, separately authorized decisions.
 
 ## Migration Plan
 
 1. Add the workflow trigger restricted to `main`.
 2. Implement change resolution, target computation, and validation.
 3. Enable deterministic write and reporting.
-4. Test pre-merge refusal, idempotency, and failure recovery.
+4. Define the SDD phase mapping and phase-authorization rules.
+5. Define archival prerequisites distinct from delivery completion.
+6. Test pre-merge refusal, idempotency, failure recovery, and archival gating.

@@ -4,47 +4,70 @@
 
 The foundation requires versioned `linux/amd64` and `linux/arm64` platform images, distinct deployment bundles, validation separated from publication, and release traceability. `docs/misc/versioning-policy.md` defines versions and `docs/misc/github-integration-permissions.md` defines maturity-gated evidence. This change implements the workflows.
 
+This change is the primary owner of platform and execution images, the deployment bundle, CI/CD, GHCR distribution, multi-architecture releases, provenance, and SBOM policy.
+
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Separate pull-request validation from stable release publication.
 - Build and publish multi-architecture platform images with tags and digests.
-- Publish deployment bundles as distinct assets.
-- Record traceability and maturity-gated evidence.
+- Publish versioned execution-environment images and deployment bundles as distinct assets.
+- Record traceability and maturity-gated supply-chain evidence.
+- Support reproducible and traceable releases.
 
 **Non-Goals:**
 
 - Define the deployment profile itself, which belongs to the local-deployment change.
 - Publish stable assets from pull-request branches.
+- Require native Windows or macOS platform images.
 - Require all supply-chain evidence immediately.
 
 ## Decisions
 
-### 1. Validation and release are separate workflows
+### 1. Three deliverables are distinct
 
-Pull-request workflows build, test, lint, and validate but push only ephemeral or no images. Only a release workflow triggered from `main` publishes stable images and bundles. This prevents a passing pull request from minting a release.
+The distribution architecture distinguishes:
 
-### 2. One multi-architecture image, digest-addressed
+1. **Platform image:** the SpecDuctor Control Plane and its platform services.
+2. **Execution images:** versioned images containing the tools and runtimes required by execution environments.
+3. **Deployment bundle:** Docker Compose configuration, templates, and operational instructions.
 
-A single release builds `linux/amd64` and `linux/arm64` and publishes a multi-architecture image with a version tag and digest. `latest`, `stable`, and development tags are pointers; the version tag and digest are the reproducible reference.
+Platform, execution-environment, and bundle versions are tracked separately per `docs/misc/versioning-policy.md`.
 
-### 3. Bundles are release assets
+### 2. Validation and release are separate workflows
 
-The release workflow assembles the deployment bundle from the versioned Compose files and configuration template and publishes it with the release. The bundle version is recorded with the image digest.
+Pull-request workflows build, test, lint, and validate but push only ephemeral or no images. Main-branch integration workflows validate merged changes but do not mint stable releases. Only a release workflow triggered from `main` publishes stable images and bundles. This prevents a passing pull request or an integration run from minting a release.
 
-### 4. Traceability is a release record
+### 3. One multi-architecture platform image, digest-addressed
 
-The release record links version, source revision, image digests per architecture, and bundle version. Supply-chain evidence attaches to the same record in maturity order.
+A single release builds `linux/amd64` and `linux/arm64` and publishes a multi-architecture image under `ghcr.io/<owner>/specductor` with a version tag and digest. `latest`, `stable`, and development tags are pointers; the version tag and digest are the reproducible reference. Windows and macOS users are supported through compatible Linux-container runtimes such as Docker Desktop, not through native Windows or macOS platform images.
 
-### 5. Evidence is maturity-gated
+### 4. Execution images are versioned and traceable
 
-Provenance, SBOM, vulnerability scanning, and signing are added in the order defined by policy, so early releases remain shippable while the pipeline matures. Each gate states what it requires.
+Execution images are built and published as distinct, versioned images with their own digests and a declared platform-contract version. The release record associates the execution image digests used by a release with the platform release and source revision, rather than assuming they share the platform version.
+
+### 5. Bundles are release assets
+
+The release workflow assembles the deployment bundle from the versioned Compose files and configuration template and publishes it with the release. The bundle version is recorded with the platform image digest.
+
+### 6. Traceability is a release record
+
+The release record links version, source revision, platform image digests per architecture, execution image digests, and bundle version. Supply-chain evidence attaches to the same record in maturity order.
+
+### 7. Evidence is maturity-gated
+
+Build provenance, SBOM, vulnerability scanning, image signing where supported, and release artifacts are added in the order defined by policy, so early releases remain shippable while the pipeline matures. Each gate states what it requires.
+
+### 8. The official registry is GHCR
+
+The initial official image distribution target is GitHub Container Registry under `ghcr.io/<owner>/specductor`, with execution images published under an owner-scoped GHCR path. Release artifacts and deployment bundles are distributed with the release record so an operator can obtain everything without cloning source.
 
 ## Workflow outline
 
 1. **Pull request:** checkout, build, test, lint, validate specs; no stable push.
-2. **Release:** triggered from `main`; build both architectures; push versioned image; assemble bundle; record release metadata; attach available evidence; publish.
+2. **Main integration:** validate the merged state; no stable publication.
+3. **Release:** triggered from `main`; build both architectures; build and publish execution images; push versioned platform image; assemble bundle; record release metadata; attach available evidence; publish.
 
 ## Failure behavior
 
@@ -58,10 +81,14 @@ Provenance, SBOM, vulnerability scanning, and signing are added in the order def
 - [Accidental stable publish from a branch] → Restrict release credentials to the release workflow on `main`.
 - [Tag drift] → Derive immutable tags from the version and commit; keep pointers separate.
 - [Evidence churn] → Gate evidence by policy maturity and record which gate applies.
+- [Execution image drift] → Version and record execution image digests per release.
+- [Desktop platform confusion] → Support Windows and macOS through Linux-container runtimes, not native platform images.
 
 ## Migration Plan
 
 1. Add pull-request validation with no publication.
-2. Add multi-architecture build and versioned image publication.
-3. Add bundle assembly and release metadata.
-4. Enable supply-chain evidence gates in order.
+2. Add main-branch integration validation without stable publication.
+3. Add multi-architecture platform build and versioned image publication.
+4. Add execution image build and publication.
+5. Add bundle assembly and release metadata.
+6. Enable supply-chain evidence gates in order.

@@ -2,21 +2,24 @@
 
 ## Why
 
-The foundation requires contained, project-scoped execution but does not define the provisioner boundary that enforces it. This change turns the threat model into an implementable restricted provisioner so that untrusted repository content and agent output cannot escalate to the host or reach another project.
+The foundation requires contained, project-scoped execution but does not define the provisioner boundary that enforces it. This change turns the threat model into an implementable restricted provisioner so that untrusted repository content and agent output cannot escalate to the host, reach another project, or obtain unauthorized credentials.
 
 ## What Changes
 
 - Introduce the `execution-provisioning` capability.
 - Define an authenticated restricted provisioner contract that validates project, execution, image, mounts, egress, resources, time, and cleanup.
-- Enforce non-root execution, no privileged containers, no unrestricted capabilities, and no Docker socket in workloads.
-- Define project-scoped workspaces.
+- Make the provisioner the only component authorized to create and manage execution containers, with no Docker socket access for the orchestration runtime or workloads.
+- Define orchestration runtime and execution environment as separate trust boundaries, including multi-project orchestration under enforced isolation.
+- Enforce non-root execution, no privileged containers, no unrestricted capabilities, and image allowlists.
+- Define project-scoped workspaces and explicit credential scoping, exposure awareness, and redaction.
+- Treat repository content, specifications, GitHub content, external documents, and agent output as untrusted input resistant to prompt injection.
 - Define cleanup for workspaces, worktrees, transient containers, caches, and non-retained logs.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `execution-provisioning`: Defines the restricted provisioner contract, runtime controls, mount and egress policy, resource/time limits, project-scoped workspaces, and cleanup.
+- `execution-provisioning`: Defines the restricted provisioner contract, execution isolation, runtime controls, image/mount/egress policy, resource/time limits, credential handling, untrusted input, project-scoped workspaces, and cleanup.
 
 ### Modified Capabilities
 
@@ -24,4 +27,4 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the privileged provisioning boundary. It depends on `add-control-plane-orchestration` for the execution contract and targets the controls in `docs/misc/threat-model.md` and `docs/rfcs/0001-restricted-execution-provisioning.md`.
+This change adds a capability specification, design, and implementation tasks for the privileged provisioning boundary. It depends on `add-control-plane-orchestration` for the execution contract and is the primary owner of execution isolation and credential exposure. It targets `docs/misc/threat-model.md` and `docs/rfcs/0001-restricted-execution-provisioning.md`, and its deployment implications are carried by `add-local-compose-deployment`.

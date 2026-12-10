@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines automated enforcement of SpecDuctor repository governance and contribution rules.
+Defines automated enforcement of SpecDuctor repository governance, contribution rules, and project-wide engineering principles.
 
 ## ADDED Requirements
 
@@ -64,6 +64,38 @@ The project SHALL permit `Co-authored-by:` trailers only for humans and SHALL re
 
 - **WHEN** a commit credits a tool or agent
 - **THEN** validation requires an `Assisted-by:` trailer and rejects a tool or agent in `Co-authored-by:`
+
+### Requirement: Specification-driven contribution and traceability
+
+The project SHALL require changes to carry their specification artifacts and SHALL preserve traceability between specifications and implementation.
+
+#### Scenario: Change without specification artifacts
+
+- **WHEN** a contribution changes behavior without a corresponding change proposal and specification delta
+- **THEN** the required check fails
+
+#### Scenario: Keeping unmerged behavior in deltas
+
+- **WHEN** a contribution changes behavior that is not yet merged
+- **THEN** the change remains in `openspec/changes/<change>/specs/` and `openspec/specs/` is not modified for that behavior
+
+### Requirement: English documentation
+
+The project SHALL require project-maintained documentation, specifications, configuration descriptions, and examples to be written in English.
+
+#### Scenario: Submitting non-English documentation
+
+- **WHEN** a contribution adds project-maintained documentation in another language
+- **THEN** the documentation check fails
+
+### Requirement: Consistency with architecture and lifecycle rules
+
+Contribution checks SHALL validate repository conformance without granting authorization and SHALL NOT conflict with the architecture and lifecycle boundaries owned by other capabilities.
+
+#### Scenario: Passing checks do not authorize
+
+- **WHEN** a contribution passes all required checks and is merged
+- **THEN** the checks do not authorize a specification phase transition, an execution, or a delivery decision
 
 ### Requirement: Automated enforcement
 

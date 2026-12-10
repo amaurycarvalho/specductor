@@ -9,8 +9,10 @@ The foundation establishes that a Project is the durable ownership and governanc
 - Introduce the `project-registration` capability and its domain model.
 - Define independent project registration with project-scoped configuration and governance references.
 - Define a project-to-repository relationship that supports multiple repositories while allowing the initial single-primary-repository profile.
-- Define governed execution records that bind an execution request and session to a project, repository, workspace, and specification reference.
+- Define distinct Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request concepts with explicit relationships.
+- Define governed execution records that bind an execution request and session to a project, repository, workspace, and specification reference, while treating an orchestration runtime session as a correlated attribute rather than platform state.
 - Keep Git issues and pull requests as external references rather than replacements for these records.
+- Preserve a multi-repository model and enforce project isolation across all project-owned records and resources.
 
 ## Capabilities
 

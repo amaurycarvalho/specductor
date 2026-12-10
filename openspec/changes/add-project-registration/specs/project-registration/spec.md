@@ -67,6 +67,29 @@ The platform SHALL allow a detached repository to be associated with a project w
 - **WHEN** an administrator associates a repository that is actively associated with another project
 - **THEN** the platform rejects the association without modifying either project
 
+### Requirement: Distinct project and execution domain concepts
+
+The platform SHALL model Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request as distinct concepts with explicit relationships, and SHALL NOT conflate them.
+
+#### Scenario: Distinguishing execution concepts
+
+- **WHEN** an authorized execution is recorded
+- **THEN** the platform stores an Execution Request and Execution Session with workspace and specification references without representing any of them as a GitHub Issue or Pull Request
+
+#### Scenario: Multiple repositories per project
+
+- **WHEN** a project owns more than one repository
+- **THEN** the platform keeps each repository as a distinct record under the same project
+
+### Requirement: Orchestration runtime session is a correlated reference
+
+The platform SHALL treat an orchestration runtime session identity as an attribute correlated through the Control Plane integration contract, not as the authoritative Execution Session record.
+
+#### Scenario: Replacing the orchestration runtime
+
+- **WHEN** a project changes its orchestration runtime
+- **THEN** the platform retains its Execution Request, Execution Session, workspace, evidence, and audit records
+
 ### Requirement: Governed execution records
 
 The platform SHALL record a governed execution request and execution session scoped to exactly one project and repository, with references to its workspace and specification.

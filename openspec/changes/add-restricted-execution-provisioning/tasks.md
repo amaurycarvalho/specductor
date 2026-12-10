@@ -4,20 +4,28 @@
 
 - [ ] 1.1 Implement authenticated contract validation for identity, project, execution, image allowlist and digest; verify invalid or replayed contracts are rejected and recorded.
 - [ ] 1.2 Implement mount and egress policy validation from the contract; verify host paths, other projects' paths, and unapproved destinations are rejected.
+- [ ] 1.3 Verify the provisioner is the only component authorized to create and manage execution containers and that no orchestration runtime or workload receives Docker socket access.
 
 ## 2. Runtime containment
 
 - [ ] 2.1 Enforce non-root execution, no privileged containers, no added capabilities, and no Docker socket; verify privileged and socket requests are denied.
 - [ ] 2.2 Implement project-scoped workspace allocation; verify a workload cannot access another project's workspace.
 - [ ] 2.3 Enforce CPU, memory, process, and execution-time limits with termination on breach; verify a timeout is reported as a timeout outcome.
+- [ ] 2.4 Verify a single orchestration runtime can serve multiple projects while workspaces, credentials, networks, and evidence stay isolated, and that profiles or sessions are not relied on as security boundaries.
 
-## 3. Cleanup and recovery
+## 3. Credentials and untrusted input
 
-- [ ] 3.1 Implement deterministic, idempotent cleanup on completion, failure, cancellation, and interruption; verify temporary resources are removed.
-- [ ] 3.2 Implement orphan reconciliation and record incomplete cleanup as a recoverable incident.
+- [ ] 3.1 Implement project- and execution-scoped credential injection with non-secret references and log/evidence redaction; verify a credential cannot be used outside its scope.
+- [ ] 3.2 Verify an injected credential is treated as accessible to the agent and code in its environment and that least privilege limits its exposure.
+- [ ] 3.3 Verify untrusted repository, specification, GitHub, external-document, and agent-generated content cannot expand capabilities, credentials, or execution policy, including after an authenticated webhook delivery.
 
-## 4. Validation
+## 4. Cleanup and recovery
 
-- [ ] 4.1 Implement the containment test from `docs/misc/threat-model.md` covering host escalation, untrusted instructions, and cross-project access; verify all three are denied.
-- [ ] 4.2 Add automated tests for contract validation, isolation, limits, and cleanup; verify the suite passes.
-- [ ] 4.3 Run `openspec validate add-restricted-execution-provisioning --strict` and verify the change validates.
+- [ ] 4.1 Implement deterministic, idempotent cleanup on completion, failure, cancellation, and interruption; verify temporary resources are removed.
+- [ ] 4.2 Implement orphan reconciliation and record incomplete cleanup as a recoverable incident.
+
+## 5. Validation
+
+- [ ] 5.1 Implement the containment test from `docs/misc/threat-model.md` covering host escalation, untrusted instructions, prompt injection, and cross-project access; verify each is denied.
+- [ ] 5.2 Add automated tests for contract validation, image allowlists, isolation, credentials, limits, and cleanup; verify the suite passes.
+- [ ] 5.3 Run `openspec validate add-restricted-execution-provisioning --strict` and verify the change validates.

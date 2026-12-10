@@ -2,7 +2,7 @@
 
 ## 1. Project domain
 
-- [ ] 1.1 Define the Project aggregate and Repository entity with canonical UUIDv7 ids, a mutable project slug with retained aliases, and repository `provider`/`external_id`/`locator`; verify a duplicate project slug and an actively associated repository are rejected.
+- [x] 1.1 Define the Project aggregate and Repository entity with canonical UUIDv7 ids, a mutable project slug with retained aliases, and repository `provider`/`external_id`/`locator`; verify a duplicate project slug and an actively associated repository are rejected.
 - [ ] 1.2 Implement project registration validation against configuration and policy references; verify missing references fail closed.
 - [ ] 1.3 Implement the single-primary-repository profile while preserving the multi-repository association model; verify a second repository can be associated without merging records.
 - [ ] 1.4 Implement repository association status and partial uniqueness of `(provider, external_id)` among active associations; verify a detached repository can be re-bound without allowing two active owners.
@@ -20,6 +20,8 @@
 - [ ] 3.1 Implement project-scoped Execution Request and Execution Session records with workspace and specification references; verify a record without project identity is rejected.
 - [ ] 3.2 Implement project-scoped queries; verify a query returns only records for the requested project.
 - [ ] 3.3 Record Git Issue and Pull Request references as external attributes; verify they do not replace execution records.
+- [ ] 3.4 Record an orchestration runtime session identity as a correlated attribute, not as the Execution Session record; verify replacing the runtime preserves execution and audit records.
+- [ ] 3.5 Verify Project, Repository, Execution Request, Execution Session, Workspace, Specification, GitHub Issue, and Pull Request remain distinct records with explicit references.
 
 ## 4. Repository de-association
 
