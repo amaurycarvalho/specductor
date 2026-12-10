@@ -52,3 +52,28 @@ class InvalidActorContextError(DomainError):
 
 class InvalidEnvelopeError(DomainError):
     """Raised when a platform message envelope is missing required structure."""
+
+
+class InvalidAuditEventError(DomainError):
+    """Raised when an audit event is missing required fields or is malformed."""
+
+
+class DuplicateAuditEventError(DomainError):
+    """Raised when an audit operation key is already recorded."""
+
+
+class AuditWriteError(DomainError):
+    """Raised when a required audit record cannot be durably written."""
+
+    def __init__(self, event: object, cause: BaseException) -> None:
+        super().__init__(f"Audit record could not be written: {cause}")
+        self.event = event
+        self.cause = cause
+
+
+class AuditAccessDeniedError(DomainError):
+    """Raised when an actor is not authorized to query the audit trail."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Audit access denied for actor: {actor_id!r}")
+        self.actor_id = actor_id
