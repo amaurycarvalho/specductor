@@ -62,6 +62,9 @@ class SqlAlchemyExecutionStore:
                 updated_at=execution.updated_at,
                 failure_reason=execution.failure_reason,
                 cancellation_reason=execution.cancellation_reason,
+                cancellation_requested_at=execution.cancellation_requested_at,
+                cancellation_observed_at=execution.cancellation_observed_at,
+                deadline_at=execution.deadline_at,
                 evidence_json=[_evidence_to_mapping(item) for item in execution.evidence],
             )
             .execution_options(synchronize_session="fetch")
@@ -93,6 +96,8 @@ class SqlAlchemyExecutionStore:
             raise KeyError(f"execution session not found: {session.id}")
         model.status = session.state.value
         model.runtime_reference = session.runtime_reference
+        model.expected_response_by = session.expected_response_by
+        model.last_progress_at = session.last_progress_at
         model.updated_at = session.updated_at
         self._session.flush()
 
@@ -223,6 +228,7 @@ def _to_execution_model(execution: Execution) -> ExecutionRequestModel:
         authorized_capabilities=sorted(contract.authorized_capabilities),
         approval_requirements=sorted(contract.approval_requirements),
         timeout_seconds=contract.timeout_seconds,
+        expected_response_seconds=contract.expected_response_seconds,
         status=execution.state.value,
         attempt=execution.attempt,
         version=execution.version,
@@ -238,6 +244,9 @@ def _to_execution_model(execution: Execution) -> ExecutionRequestModel:
         evidence_json=[_evidence_to_mapping(item) for item in execution.evidence],
         failure_reason=execution.failure_reason,
         cancellation_reason=execution.cancellation_reason,
+        cancellation_requested_at=execution.cancellation_requested_at,
+        cancellation_observed_at=execution.cancellation_observed_at,
+        deadline_at=execution.deadline_at,
         created_at=execution.created_at,
         updated_at=execution.updated_at,
     )
@@ -263,6 +272,7 @@ def _to_execution_domain(model: ExecutionRequestModel) -> Execution:
             actor_source=model.actor_source,
             authorization_context=model.authorization_context,
         ),
+        expected_response_seconds=model.expected_response_seconds,
         tracing_id=model.tracing_id,
         schema_version=model.contract_version,
         recovery_policy=model.recovery_policy,
@@ -277,6 +287,9 @@ def _to_execution_domain(model: ExecutionRequestModel) -> Execution:
         updated_at=model.updated_at,
         failure_reason=model.failure_reason,
         cancellation_reason=model.cancellation_reason,
+        cancellation_requested_at=model.cancellation_requested_at,
+        cancellation_observed_at=model.cancellation_observed_at,
+        deadline_at=model.deadline_at,
         evidence=tuple(
             EvidenceReference(
                 kind=str(item.get("kind", "")),
@@ -300,6 +313,8 @@ def _to_session_model(session: ExecutionSession) -> ExecutionSessionModel:
         attempt=session.attempt,
         status=session.state.value,
         runtime_reference=session.runtime_reference,
+        expected_response_by=session.expected_response_by,
+        last_progress_at=session.last_progress_at,
         created_at=session.created_at,
         updated_at=session.updated_at,
     )
@@ -312,6 +327,8 @@ def _to_session_domain(model: ExecutionSessionModel) -> ExecutionSession:
         attempt=model.attempt,
         state=ExecutionState(model.status),
         runtime_reference=model.runtime_reference,
+        expected_response_by=model.expected_response_by,
+        last_progress_at=model.last_progress_at,
         created_at=model.created_at,
         updated_at=model.updated_at,
     )

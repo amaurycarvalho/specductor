@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from specductor.application.audit import AuditService
@@ -73,6 +73,29 @@ EXECUTION_ACCEPTANCE_ACTION = "execution.acceptance"
 EXECUTION_TRANSITION_ACTION = "execution.transition"
 EXECUTION_APPROVAL_ACTION = "execution.approval"
 EXECUTION_RECOVERY_ACTION = "execution.recovery"
+EXECUTION_CANCELLATION_ACTION = "execution.cancellation"
+EXECUTION_TERMINATION_ACTION = "execution.termination"
+
+EXECUTION_CANCELLATION_REQUESTED = "execution.cancellation.requested"
+EXECUTION_TIMEOUT_REQUESTED = "execution.timeout.requested"
+TIMEOUT_REASON = "Execution exceeded its authorized time limit"
+
+_ACTIVE_TIMEOUT_STATES = frozenset(
+    {
+        ExecutionState.AUTHORIZED,
+        ExecutionState.PROVISIONING,
+        ExecutionState.RUNNING,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TimeoutEvaluationReport:
+    """The outcome of one Control Plane timeout evaluation pass."""
+
+    expired: tuple[UUID, ...] = ()
+    interrupted: tuple[UUID, ...] = ()
+    denied: tuple[UUID, ...] = ()
 
 
 def _require_actor(actor: ActorContext) -> ActorContext:
@@ -97,6 +120,7 @@ class RequestExecutionCommand:
     specification_reference: str
     requested_capabilities: frozenset[str] = frozenset()
     timeout_seconds: int = 3600
+    expected_response_seconds: int = 300
     approval_requirements: frozenset[str] = frozenset()
     correlation_id: UUID | None = None
 
@@ -240,12 +264,16 @@ class ExecutionService:
             authorized_capabilities=command.requested_capabilities
             & decision.authorized_capabilities,
             timeout_seconds=command.timeout_seconds,
+            expected_response_seconds=command.expected_response_seconds,
             approval_requirements=command.approval_requirements,
             correlation_id=correlation_id,
             requesting_actor=actor,
         )
-        received = Execution(contract=contract)
         now = _now()
+        received = Execution(
+            contract=contract,
+            deadline_at=now + timedelta(seconds=contract.timeout_seconds),
+        )
         try:
             self._executions.add_execution(received)
             self._executions.add_session(
@@ -253,11 +281,13 @@ class ExecutionService:
                     execution_id=received.id,
                     attempt=received.attempt,
                     state=received.state,
+                    expected_response_by=now
+                    + timedelta(seconds=contract.expected_response_seconds),
                 )
             )
             authorized = received.transition_to(ExecutionState.AUTHORIZED, now=now)
             self._executions.save_execution(authorized)
-            self._sync_session(authorized)
+            self._sync_session(authorized, now=now)
             self._outbox.add(OutboxRecord(message=self._dispatch_message(authorized, actor, now)))
             self._audit_decision(
                 actor,
@@ -337,6 +367,14 @@ class ExecutionService:
         if self._is_stale(execution, command.sequence):
             return self._record_diagnostic(execution, command, platform_event.value)
 
+        now = _now()
+        if platform_event is PlatformEventType.CANCELLED:
+            return self._apply_runtime_cancellation(command, actor, execution, now)
+        if platform_event is PlatformEventType.TIMED_OUT:
+            return self._apply_runtime_timeout(command, actor, execution, now)
+        if is_terminal(execution.state):
+            return self._record_diagnostic(execution, command, platform_event.value)
+
         target = state_for_event(platform_event)
         evidence = self._evidence_for(command, execution)
         if target in {ExecutionState.SUCCEEDED, ExecutionState.FAILED} and not evidence:
@@ -347,7 +385,7 @@ class ExecutionService:
             self._ensure_required_approvals(execution)
         updated = execution.transition_to(
             target,
-            now=_now(),
+            now=now,
             failure_reason=_failure_reason(platform_event, command.payload),
         )
         if evidence:
@@ -362,7 +400,7 @@ class ExecutionService:
                 sequence=command.sequence,
             )
         )
-        self._sync_session(updated)
+        self._sync_session(updated, now=now, progress=True)
         self._audit_decision(
             actor,
             execution.id,
@@ -391,18 +429,65 @@ class ExecutionService:
             audit_action=EXECUTION_TRANSITION_ACTION,
             correlation_id=execution.contract.correlation_id,
         )
-        updated = execution.cancel(command.reason, now=_now())
+        if execution.state is ExecutionState.CANCELLED:
+            return execution
+
+        now = _now()
+        cancellation_id = new_uuid7()
+        updated = execution.cancel(command.reason, now=now)
+        updated = replace(
+            updated,
+            cancellation_requested_at=now,
+            cancellation_observed_at=None,
+        )
         try:
             self._executions.save_execution(updated)
             self._executions.add_event(
                 ExecutionEvent(
                     execution_id=execution.id,
                     attempt=execution.attempt,
-                    event_type=PlatformEventType.CANCELLED.value,
-                    payload={"reason": command.reason},
+                    event_type="execution.cancellation_requested",
+                    payload={
+                        "reason": command.reason,
+                        "cancellation_id": str(cancellation_id),
+                        "source": "control-plane",
+                    },
                 )
             )
-            self._sync_session(updated)
+            self._executions.add_event(
+                ExecutionEvent(
+                    execution_id=execution.id,
+                    attempt=execution.attempt,
+                    event_type=PlatformEventType.CANCELLED.value,
+                    payload={
+                        "reason": command.reason,
+                        "cancellation_id": str(cancellation_id),
+                        "source": "control-plane",
+                    },
+                )
+            )
+            self._sync_session(updated, now=now)
+            self._outbox.add(
+                OutboxRecord(
+                    message=self._cancellation_message(
+                        updated,
+                        actor,
+                        cancellation_id,
+                        command.reason,
+                        now,
+                    )
+                )
+            )
+            self._audit_decision(
+                actor,
+                execution.id,
+                EXECUTION_CANCELLATION_ACTION,
+                AuditOutcome.SUCCESS,
+                execution.contract.correlation_id,
+                phase=AuditPhase.ACCEPTANCE,
+                cancellation_id=str(cancellation_id),
+                reason=command.reason,
+            )
             self._audit_decision(
                 actor,
                 execution.id,
@@ -431,33 +516,55 @@ class ExecutionService:
             audit_action=EXECUTION_TRANSITION_ACTION,
             correlation_id=execution.contract.correlation_id,
         )
-        updated = execution.interrupt(command.reason, now=_now())
         try:
-            self._executions.save_execution(updated)
-            self._executions.add_event(
-                ExecutionEvent(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    event_type=PlatformEventType.TIMED_OUT.value,
-                    payload={"reason": command.reason},
-                )
-            )
-            self._sync_session(updated)
-            self._audit_decision(
+            updated = self._apply_timeout(
+                execution,
                 actor,
-                execution.id,
-                EXECUTION_TRANSITION_ACTION,
-                AuditOutcome.SUCCESS,
-                execution.contract.correlation_id,
-                from_state=execution.state.value,
-                to_state=updated.state.value,
-                reason=command.reason,
+                command.reason,
+                now=_now(),
+                source="control-plane",
+                sequence=0,
             )
             self._executions.commit()
         except Exception:
             self._executions.rollback()
             raise
         return updated
+
+    def evaluate_timeouts(
+        self,
+        actor: ActorContext,
+        project_id: UUID,
+        now: datetime | None = None,
+    ) -> TimeoutEvaluationReport:
+        """Evaluate persisted deadlines and record Control Plane timeout outcomes."""
+        current = now or _now()
+        expired = tuple(
+            execution.id
+            for execution in self._executions.list_executions(_ACTIVE_TIMEOUT_STATES)
+            if execution.project_id == project_id
+            and execution.deadline_at is not None
+            and execution.deadline_at <= current
+        )
+        interrupted: list[UUID] = []
+        denied: list[UUID] = []
+        for execution_id in expired:
+            try:
+                self.record_timeout(
+                    TimeoutExecutionCommand(
+                        actor=actor,
+                        execution_id=execution_id,
+                        reason=TIMEOUT_REASON,
+                    )
+                )
+                interrupted.append(execution_id)
+            except ExecutionAuthorizationDeniedError:
+                denied.append(execution_id)
+        return TimeoutEvaluationReport(
+            expired=expired,
+            interrupted=tuple(interrupted),
+            denied=tuple(denied),
+        )
 
     def resolve_recovery(self, command: ResolveRecoveryCommand) -> Execution:
         actor = _require_actor(command.actor)
@@ -472,9 +579,15 @@ class ExecutionService:
             correlation_id=execution.contract.correlation_id,
         )
         updated = execution.resolve_recovery(command.decision, now=_now())
+        if command.decision is RecoveryDecision.RETRY:
+            updated = replace(
+                updated,
+                deadline_at=updated.updated_at
+                + timedelta(seconds=updated.contract.timeout_seconds),
+            )
         try:
             self._executions.save_execution(updated)
-            self._sync_session(updated)
+            self._sync_session(updated, now=updated.updated_at)
             if command.decision is RecoveryDecision.RETRY:
                 self._outbox.add(
                     OutboxRecord(message=self._dispatch_message(updated, actor, _now()))
@@ -738,6 +851,135 @@ class ExecutionService:
         )
         return execution
 
+    def _apply_runtime_cancellation(
+        self,
+        command: ReportExecutionEventCommand,
+        actor: ActorContext,
+        execution: Execution,
+        now: datetime,
+    ) -> Execution:
+        evidence = self._evidence_for(command, execution)
+        raw_reason = command.payload.get("reason")
+        reason = raw_reason if isinstance(raw_reason, str) else "Runtime reported cancellation"
+        if execution.state is ExecutionState.CANCELLED:
+            updated = execution.observe_cancellation(now=now)
+        elif execution.is_terminal:
+            return self._record_diagnostic(execution, command, PlatformEventType.CANCELLED.value)
+        else:
+            updated = replace(
+                execution.transition_to(ExecutionState.CANCELLED, now=now),
+                cancellation_reason=reason,
+                cancellation_observed_at=now,
+            )
+        if evidence:
+            updated = updated.with_evidence(*evidence)
+        self._executions.save_execution(updated)
+        self._executions.add_event(
+            ExecutionEvent(
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_type=PlatformEventType.CANCELLED.value,
+                payload=dict(command.payload),
+                sequence=command.sequence,
+            )
+        )
+        self._sync_session(updated, now=now, progress=True)
+        self._audit_decision(
+            actor,
+            execution.id,
+            EXECUTION_CANCELLATION_ACTION,
+            AuditOutcome.SUCCESS,
+            execution.contract.correlation_id,
+            phase=AuditPhase.TRANSITION,
+            from_state=execution.state.value,
+            to_state=updated.state.value,
+            observed=True,
+            reason=reason,
+        )
+        return updated
+
+    def _apply_runtime_timeout(
+        self,
+        command: ReportExecutionEventCommand,
+        actor: ActorContext,
+        execution: Execution,
+        now: datetime,
+    ) -> Execution:
+        if (
+            execution.deadline_at is None
+            or now < execution.deadline_at
+            or execution.state is ExecutionState.INTERRUPTED
+            or execution.is_terminal
+        ):
+            self._audit_decision(
+                actor,
+                execution.id,
+                EXECUTION_TRANSITION_ACTION,
+                AuditOutcome.DENIED,
+                execution.contract.correlation_id,
+                reason="runtime timeout claim is not authorized by the persisted deadline",
+                deadline_at=(
+                    None if execution.deadline_at is None else execution.deadline_at.isoformat()
+                ),
+            )
+            return self._record_diagnostic(execution, command, PlatformEventType.TIMED_OUT.value)
+        return self._apply_timeout(
+            execution,
+            actor,
+            TIMEOUT_REASON,
+            now=now,
+            source="runtime-report",
+            sequence=command.sequence,
+            payload=dict(command.payload),
+        )
+
+    def _apply_timeout(
+        self,
+        execution: Execution,
+        actor: ActorContext,
+        reason: str,
+        *,
+        now: datetime,
+        source: str,
+        sequence: int,
+        payload: Mapping[str, object] | None = None,
+    ) -> Execution:
+        timeout_id = new_uuid7()
+        updated = execution.interrupt(reason, now=now)
+        event_payload: dict[str, object] = {
+            **(dict(payload) if payload is not None else {}),
+            "reason": reason,
+            "timeout_id": str(timeout_id),
+            "source": source,
+        }
+        self._executions.save_execution(updated)
+        self._executions.add_event(
+            ExecutionEvent(
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_type=PlatformEventType.TIMED_OUT.value,
+                payload=event_payload,
+                sequence=sequence,
+            )
+        )
+        self._sync_session(updated, now=now)
+        self._outbox.add(
+            OutboxRecord(message=self._timeout_message(updated, actor, timeout_id, reason, now))
+        )
+        self._audit_decision(
+            actor,
+            execution.id,
+            EXECUTION_TRANSITION_ACTION,
+            AuditOutcome.SUCCESS,
+            execution.contract.correlation_id,
+            from_state=execution.state.value,
+            to_state=updated.state.value,
+            reason=reason,
+            timeout_id=str(timeout_id),
+            source=source,
+        )
+        return updated
+
     def _authorize(
         self,
         *,
@@ -848,6 +1090,56 @@ class ExecutionService:
             repository_id=execution.repository_id,
         )
 
+    def _cancellation_message(
+        self,
+        execution: Execution,
+        actor: ActorContext,
+        cancellation_id: UUID,
+        reason: str,
+        now: datetime,
+    ) -> OperationEnvelope:
+        return new_envelope(
+            message_type=EXECUTION_CANCELLATION_REQUESTED,
+            producer="control-plane",
+            payload={
+                "attempt": execution.attempt,
+                "reason": reason,
+                "cancellation_id": str(cancellation_id),
+            },
+            actor_context=actor,
+            kind=MessageKind.COMMAND,
+            correlation_id=execution.contract.correlation_id,
+            causation_id=cancellation_id,
+            execution_id=execution.id,
+            project_id=execution.project_id,
+            repository_id=execution.repository_id,
+        )
+
+    def _timeout_message(
+        self,
+        execution: Execution,
+        actor: ActorContext,
+        timeout_id: UUID,
+        reason: str,
+        now: datetime,
+    ) -> OperationEnvelope:
+        return new_envelope(
+            message_type=EXECUTION_TIMEOUT_REQUESTED,
+            producer="control-plane",
+            payload={
+                "attempt": execution.attempt,
+                "reason": reason,
+                "timeout_id": str(timeout_id),
+            },
+            actor_context=actor,
+            kind=MessageKind.COMMAND,
+            correlation_id=execution.contract.correlation_id,
+            causation_id=timeout_id,
+            execution_id=execution.id,
+            project_id=execution.project_id,
+            repository_id=execution.repository_id,
+        )
+
     def _resolve_platform_event(self, name: str) -> PlatformEventType | None:
         try:
             return PlatformEventType(name)
@@ -900,11 +1192,26 @@ class ExecutionService:
         )
         return sequence <= latest
 
-    def _sync_session(self, execution: Execution) -> None:
+    def _sync_session(
+        self,
+        execution: Execution,
+        *,
+        now: datetime | None = None,
+        progress: bool = False,
+    ) -> None:
         sessions = self._executions.sessions_for_execution(execution.id)
         current = next(
             (session for session in sessions if session.attempt == execution.attempt),
             None,
+        )
+        current_time = now or _now()
+        active = (
+            not is_terminal(execution.state) and execution.state is not ExecutionState.INTERRUPTED
+        )
+        expected_response_by = (
+            current_time + timedelta(seconds=execution.contract.expected_response_seconds)
+            if active
+            else None
         )
         if current is None:
             self._executions.add_session(
@@ -912,11 +1219,31 @@ class ExecutionService:
                     execution_id=execution.id,
                     attempt=execution.attempt,
                     state=execution.state,
+                    expected_response_by=expected_response_by,
+                    last_progress_at=current_time if progress else None,
                 )
             )
-        elif current.state is not execution.state:
+            return
+
+        last_progress_at = current.last_progress_at
+        if progress:
+            last_progress_at = current_time
+        expected = current.expected_response_by
+        if active:
+            expected = expected_response_by
+        if (
+            current.state is not execution.state
+            or current.expected_response_by != expected
+            or current.last_progress_at != last_progress_at
+        ):
             self._executions.save_session(
-                replace(current, state=execution.state, updated_at=_now())
+                replace(
+                    current,
+                    state=execution.state,
+                    expected_response_by=expected,
+                    last_progress_at=last_progress_at,
+                    updated_at=current_time,
+                )
             )
 
     def _load(self, execution_id: UUID) -> Execution:

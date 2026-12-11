@@ -256,6 +256,7 @@ class ExecutionContract:
     approval_requirements: frozenset[str]
     correlation_id: UUID
     requesting_actor: ActorContext
+    expected_response_seconds: int = 300
     tracing_id: UUID = field(default_factory=new_uuid7)
     schema_version: int = EXECUTION_CONTRACT_VERSION
     recovery_policy: str = "manual"
@@ -280,6 +281,11 @@ class ExecutionContract:
             raise InvalidExecutionError("correlation and tracing identifiers must be UUIDs")
         if not isinstance(self.timeout_seconds, int) or self.timeout_seconds < 1:
             raise InvalidExecutionError("timeout_seconds must be a positive integer")
+        if (
+            not isinstance(self.expected_response_seconds, int)
+            or self.expected_response_seconds < 1
+        ):
+            raise InvalidExecutionError("expected_response_seconds must be a positive integer")
         if not isinstance(self.schema_version, int) or self.schema_version < 1:
             raise InvalidExecutionError("schema_version must be at least 1")
         if not all(isinstance(item, str) and item.strip() for item in self.authorized_capabilities):
@@ -300,6 +306,9 @@ class Execution:
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     failure_reason: str | None = None
     cancellation_reason: str | None = None
+    cancellation_requested_at: datetime | None = None
+    cancellation_observed_at: datetime | None = None
+    deadline_at: datetime | None = None
     evidence: tuple[EvidenceReference, ...] = ()
 
     def __post_init__(self) -> None:
@@ -313,6 +322,14 @@ class Execution:
             raise InvalidExecutionError("version must be a positive integer")
         if self.created_at.tzinfo is None or self.updated_at.tzinfo is None:
             raise InvalidExecutionError("execution timestamps must be timezone-aware")
+        for name in (
+            "cancellation_requested_at",
+            "cancellation_observed_at",
+            "deadline_at",
+        ):
+            value = getattr(self, name)
+            if value is not None and value.tzinfo is None:
+                raise InvalidExecutionError(f"{name} must be timezone-aware")
 
     @property
     def id(self) -> UUID:
@@ -378,6 +395,17 @@ class Execution:
         interrupted = self.transition_to(ExecutionState.INTERRUPTED, now=now)
         return replace(interrupted, failure_reason=reason)
 
+    def observe_cancellation(self, *, now: datetime | None = None) -> Execution:
+        """Return the execution with a separately recorded runtime cancellation outcome."""
+        if self.state is not ExecutionState.CANCELLED:
+            raise InvalidExecutionTransitionError(self.state, ExecutionState.CANCELLED)
+        current = now or datetime.now(UTC)
+        return replace(
+            self,
+            cancellation_observed_at=current,
+            updated_at=current,
+        )
+
     def resolve_recovery(
         self, decision: RecoveryDecision, *, now: datetime | None = None
     ) -> Execution:
@@ -424,6 +452,7 @@ class DispatchEnvelope:
     correlation_id: UUID
     tracing_id: UUID
     attempt: int
+    expected_response_seconds: int = 300
     schema_version: int = EXECUTION_CONTRACT_VERSION
 
     @classmethod
@@ -445,6 +474,7 @@ class DispatchEnvelope:
             correlation_id=contract.correlation_id,
             tracing_id=contract.tracing_id,
             attempt=execution.attempt,
+            expected_response_seconds=contract.expected_response_seconds,
             schema_version=contract.schema_version,
         )
 
@@ -465,6 +495,7 @@ class DispatchEnvelope:
             "correlation_id": str(self.correlation_id),
             "tracing_id": str(self.tracing_id),
             "attempt": self.attempt,
+            "expected_response_seconds": self.expected_response_seconds,
             "schema_version": self.schema_version,
         }
 
@@ -486,6 +517,9 @@ class DispatchEnvelope:
             correlation_id=_required_uuid(data, "correlation_id"),
             tracing_id=_required_uuid(data, "tracing_id"),
             attempt=_required_positive_int(data, "attempt"),
+            expected_response_seconds=_optional_positive_int(
+                data, "expected_response_seconds", default=300
+            ),
             schema_version=_required_positive_int(data, "schema_version"),
         )
 
@@ -509,6 +543,13 @@ def _required_uuid(data: Mapping[str, object], name: str) -> UUID:
 
 def _required_positive_int(data: Mapping[str, object], name: str) -> int:
     value = data.get(name)
+    if not isinstance(value, int) or value < 1:
+        raise InvalidExecutionError(f"{name} must be a positive integer")
+    return value
+
+
+def _optional_positive_int(data: Mapping[str, object], name: str, *, default: int) -> int:
+    value = data.get(name, default)
     if not isinstance(value, int) or value < 1:
         raise InvalidExecutionError(f"{name} must be a positive integer")
     return value
@@ -600,6 +641,8 @@ class ExecutionSession:
     attempt: int
     state: ExecutionState
     runtime_reference: str | None = None
+    expected_response_by: datetime | None = None
+    last_progress_at: datetime | None = None
     id: UUID = field(default_factory=new_uuid7)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -611,6 +654,10 @@ class ExecutionSession:
             raise InvalidExecutionError("session attempt must be positive")
         if not isinstance(self.state, ExecutionState):
             raise InvalidExecutionError("session state must be an ExecutionState")
+        for name in ("expected_response_by", "last_progress_at"):
+            value = getattr(self, name)
+            if value is not None and value.tzinfo is None:
+                raise InvalidExecutionError(f"session {name} must be timezone-aware")
 
 
 @dataclass(frozen=True, slots=True)

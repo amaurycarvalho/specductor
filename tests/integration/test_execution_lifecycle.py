@@ -238,7 +238,14 @@ CONSUMER = ServiceIdentity(
 def messaging_policy() -> AllowListMessagingPolicy:
     return AllowListMessagingPolicy(
         publishers={
-            PUBLISHER.service_id: frozenset({"execution.requested", "workspace.cleanup.requested"})
+            PUBLISHER.service_id: frozenset(
+                {
+                    "execution.requested",
+                    "execution.cancellation.requested",
+                    "execution.timeout.requested",
+                    "workspace.cleanup.requested",
+                }
+            )
         },
         consumers={
             CONSUMER.service_id: frozenset(

@@ -11,15 +11,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
 from specductor.application.audit import AuditService
-from specductor.application.execution import ReportExecutionEventCommand
+from specductor.application.execution import (
+    EXECUTION_CANCELLATION_REQUESTED,
+    EXECUTION_TIMEOUT_REQUESTED,
+    ReportExecutionEventCommand,
+)
 from specductor.application.ports import ExecutionAuthorizer, ExecutionStore
 from specductor.domain.actor import ActorContext
-from specductor.domain.audit import AuditEvent, AuditOutcome
+from specductor.domain.audit import AuditEvent, AuditOutcome, AuditPhase
 from specductor.domain.authorization import ExecutionOperation
 from specductor.domain.errors import (
     ExecutionAuthorizationDeniedError,
@@ -33,12 +37,14 @@ from specductor.domain.execution import (
     Execution,
     ExecutionEvent,
     ExecutionSession,
+    ExecutionState,
 )
 from specductor.domain.messaging import MessageKind, OperationEnvelope
 from specductor.integration.orchestration import OrchestrationPort, RuntimeAcceptance
 
 EXECUTION_REQUESTED = "execution.requested"
 EXECUTION_DISPATCH_ACTION = "execution.dispatch"
+EXECUTION_TERMINATION_ACTION = "execution.termination"
 
 
 class ConsumerUnitOfWork:
@@ -142,6 +148,8 @@ class ExecutionCommandConsumer:
             replace(
                 session,
                 runtime_reference=acceptance.runtime_reference,
+                expected_response_by=now
+                + timedelta(seconds=execution.contract.expected_response_seconds),
                 updated_at=now,
             )
         )
@@ -183,40 +191,195 @@ class ExecutionCommandConsumer:
             None,
         )
         if session is None:
+            now = datetime.now(UTC)
             session = ExecutionSession(
                 execution_id=execution.id,
                 attempt=execution.attempt,
                 state=execution.state,
+                expected_response_by=now
+                + timedelta(seconds=execution.contract.expected_response_seconds),
             )
             self._unit_of_work.add_session(session)
         return session
 
-    def _revalidate(self, actor: ActorContext, execution: Execution) -> None:
-        target = str(execution.project_id)
+    def _revalidate(
+        self,
+        actor: ActorContext,
+        execution: Execution,
+        *,
+        operation: ExecutionOperation = ExecutionOperation.REQUEST,
+        target: str | None = None,
+        requested_capabilities: frozenset[str] | None = None,
+    ) -> None:
+        resolved_target = target or str(execution.project_id)
+        capabilities = (
+            execution.contract.authorized_capabilities
+            if requested_capabilities is None
+            else requested_capabilities
+        )
         decision = self._authorizer.authorize(
             actor=actor,
             project_id=execution.project_id,
-            operation=ExecutionOperation.REQUEST,
-            target=target,
-            requested_capabilities=execution.contract.authorized_capabilities,
+            operation=operation,
+            target=resolved_target,
+            requested_capabilities=capabilities,
             correlation_id=execution.contract.correlation_id,
         )
         if decision is None or not decision.covers(
             actor,
             execution.project_id,
-            ExecutionOperation.REQUEST,
-            target,
-            requested_capabilities=execution.contract.authorized_capabilities,
+            operation,
+            resolved_target,
+            requested_capabilities=capabilities,
         ):
-            raise ExecutionAuthorizationDeniedError(
-                actor.actor_id, ExecutionOperation.REQUEST, target
-            )
+            raise ExecutionAuthorizationDeniedError(actor.actor_id, operation, resolved_target)
 
     def _validate_acceptance(self, acceptance: RuntimeAcceptance, execution: Execution) -> None:
         if acceptance.execution_id != execution.id:
             raise InvalidExecutionIdentityError("runtime acceptance execution does not match")
         if acceptance.attempt != execution.attempt:
             raise InvalidExecutionIdentityError("runtime acceptance attempt does not match")
+
+
+class ExecutionTerminationConsumer:
+    """Invoke runtime stop control for persisted cancellation or timeout commands."""
+
+    def __init__(
+        self,
+        unit_of_work: ConsumerUnitOfWork,
+        authorizer: ExecutionAuthorizer,
+        adapter: OrchestrationPort,
+    ) -> None:
+        self._unit_of_work = unit_of_work
+        self._authorizer = authorizer
+        self._adapter = adapter
+
+    def handle(self, message: OperationEnvelope) -> Execution:
+        """Validate the termination command and invoke the runtime stop control."""
+        if message.kind is not MessageKind.COMMAND:
+            raise InvalidEnvelopeError("execution termination consumer requires a command")
+        if message.message_type not in {
+            EXECUTION_CANCELLATION_REQUESTED,
+            EXECUTION_TIMEOUT_REQUESTED,
+        }:
+            raise InvalidEnvelopeError(
+                f"unsupported execution termination command: {message.message_type}"
+            )
+        if not message.supported:
+            raise InvalidEnvelopeError("unsupported command schema version")
+        if message.execution_id is None:
+            raise InvalidEnvelopeError("termination command requires an execution identity")
+        if message.causation_id is None:
+            raise InvalidEnvelopeError("termination command requires a causation identity")
+        actor = message.actor_context
+        if not isinstance(actor, ActorContext):
+            raise InvalidActorContextError("termination command requires an actor context")
+
+        execution = self._unit_of_work.get_execution(message.execution_id)
+        if execution is None:
+            raise ExecutionNotFoundError(message.execution_id)
+        attempt = _payload_int(message.payload, "attempt")
+        if attempt < 1 or attempt != execution.attempt:
+            raise InvalidExecutionIdentityError("command attempt does not match the execution")
+        if (
+            message.correlation_id is not None
+            and message.correlation_id != execution.contract.correlation_id
+        ):
+            raise InvalidExecutionIdentityError("command correlation does not match the execution")
+        if message.project_id is not None and message.project_id != execution.project_id:
+            raise InvalidExecutionIdentityError("command project does not match the execution")
+        if message.repository_id is not None and message.repository_id != execution.repository_id:
+            raise InvalidExecutionIdentityError("command repository does not match the execution")
+
+        cancellation = message.message_type == EXECUTION_CANCELLATION_REQUESTED
+        operation = ExecutionOperation.CANCEL if cancellation else ExecutionOperation.TIMEOUT
+        self._revalidate(actor, execution, operation=operation)
+        session = self._current_session(execution)
+        runtime_reference = session.runtime_reference
+        now = datetime.now(UTC)
+        reason_value = message.payload.get("reason")
+        reason = reason_value if isinstance(reason_value, str) else operation.value
+        if runtime_reference is not None:
+            self._adapter.cancel(
+                execution.id,
+                execution.attempt,
+                runtime_reference=runtime_reference,
+            )
+        updated = execution
+        if cancellation and execution.state is ExecutionState.CANCELLED:
+            updated = replace(
+                execution,
+                cancellation_observed_at=now,
+                updated_at=now,
+            )
+            self._unit_of_work.save_execution(updated)
+        self._unit_of_work.add_event(
+            ExecutionEvent(
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_type=(
+                    "execution.cancellation.dispatched"
+                    if cancellation
+                    else "execution.timeout.dispatched"
+                ),
+                payload={
+                    "reason": reason,
+                    "cause": "cancellation" if cancellation else "timeout",
+                    "runtime_reference": runtime_reference,
+                },
+            )
+        )
+        self._unit_of_work.record_audit(
+            AuditEvent(
+                entity_type="execution",
+                entity_id=str(execution.id),
+                action=EXECUTION_TERMINATION_ACTION,
+                actor=actor,
+                correlation_id=execution.contract.correlation_id,
+                outcome=AuditOutcome.SUCCESS,
+                phase=AuditPhase.OUTCOME,
+                metadata={
+                    "operation": operation.value,
+                    "attempt": execution.attempt,
+                    "cause": "cancellation" if cancellation else "timeout",
+                    "runtime_reference": runtime_reference,
+                },
+            )
+        )
+        return updated
+
+    def _revalidate(
+        self,
+        actor: ActorContext,
+        execution: Execution,
+        *,
+        operation: ExecutionOperation,
+    ) -> None:
+        target = str(execution.id)
+        decision = self._authorizer.authorize(
+            actor=actor,
+            project_id=execution.project_id,
+            operation=operation,
+            target=target,
+            correlation_id=execution.contract.correlation_id,
+        )
+        if decision is None or not decision.covers(
+            actor,
+            execution.project_id,
+            operation,
+            target,
+        ):
+            raise ExecutionAuthorizationDeniedError(actor.actor_id, operation, target)
+
+    def _current_session(self, execution: Execution) -> ExecutionSession:
+        sessions = self._unit_of_work.sessions_for_execution(execution.id)
+        session = next(
+            (item for item in sessions if item.attempt == execution.attempt),
+            None,
+        )
+        if session is None:
+            raise InvalidExecutionIdentityError("execution session is missing")
+        return session
 
 
 class ExecutionEventConsumer:

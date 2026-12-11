@@ -253,6 +253,9 @@ class ExecutionRequestModel(Base):
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    expected_response_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("300")
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
@@ -270,6 +273,13 @@ class ExecutionRequestModel(Base):
     )
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancellation_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancellation_observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -306,6 +316,12 @@ class ExecutionSessionModel(Base):
     attempt: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     runtime_reference: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    expected_response_by: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

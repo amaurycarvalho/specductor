@@ -177,11 +177,23 @@ def messaging_policy() -> AllowListMessagingPolicy:
     return AllowListMessagingPolicy(
         publishers={
             PUBLISHER.service_id: frozenset(
-                {"execution.requested", "execution.completed", "execution.failed"}
+                {
+                    "execution.requested",
+                    "execution.cancellation.requested",
+                    "execution.timeout.requested",
+                    "execution.completed",
+                    "execution.failed",
+                }
             )
         },
         consumers={
-            COMMAND_CONSUMER.service_id: frozenset({"execution.requested"}),
+            COMMAND_CONSUMER.service_id: frozenset(
+                {
+                    "execution.requested",
+                    "execution.cancellation.requested",
+                    "execution.timeout.requested",
+                }
+            ),
             EVENT_CONSUMER.service_id: frozenset(
                 {
                     "execution.provisioning",

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from specductor.application.audit import AuditService
 from specductor.application.authorization import DenyAllExecutionAuthorizer
+from specductor.application.execution import TimeoutEvaluationReport
 from specductor.application.ports import (
     BrokerDelivery,
     ExecutionAuthorizer,
@@ -22,7 +23,7 @@ from specductor.domain.actor import ActorContext
 from specductor.domain.audit import AuditEvent, AuditOutcome
 from specductor.domain.authorization import ExecutionOperation
 from specductor.domain.errors import ExecutionAuthorizationDeniedError
-from specductor.domain.execution import ExecutionState, is_terminal
+from specductor.domain.execution import Execution, ExecutionSession, ExecutionState, is_terminal
 from specductor.domain.identity import (
     MESSAGING_CONSUME_OPERATION,
     MESSAGING_PUBLISH_OPERATION,
@@ -52,28 +53,32 @@ class PublicationReport:
 class MessagingSecurityPolicy(Protocol):
     """Producer and consumer authorization checks for the messaging layer."""
 
-    def can_publish(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_publish(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         """Return whether the authenticated service may publish the message."""
 
-    def can_consume(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_consume(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         """Return whether the authenticated service may process the message."""
+
+
+class TimeoutEvaluator(Protocol):
+    """Control Plane timeout evaluation used by reconciliation."""
+
+    def evaluate_timeouts(
+        self,
+        actor: ActorContext,
+        project_id: UUID,
+        now: datetime | None = None,
+    ) -> TimeoutEvaluationReport:
+        """Evaluate persisted deadlines and record timeout outcomes."""
 
 
 class DenyAllMessagingPolicy:
     """Fail-closed messaging policy used when no trusted policy is configured."""
 
-    def can_publish(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_publish(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         return False
 
-    def can_consume(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_consume(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         return False
 
 
@@ -93,17 +98,13 @@ class AllowListMessagingPolicy:
         self._publishers = dict(publishers)
         self._consumers = dict(consumers or {})
 
-    def can_publish(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_publish(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         if identity is None or not identity.allows(MESSAGING_PUBLISH_OPERATION):
             return False
         allowed = self._publishers.get(identity.service_id)
         return allowed is not None and message.message_type in allowed
 
-    def can_consume(
-        self, identity: ServiceIdentity | None, message: OperationEnvelope
-    ) -> bool:
+    def can_consume(self, identity: ServiceIdentity | None, message: OperationEnvelope) -> bool:
         if identity is None or not identity.allows(MESSAGING_CONSUME_OPERATION):
             return False
         allowed = self._consumers.get(identity.service_id)
@@ -285,8 +286,14 @@ class ReconciliationReport:
     """The outcome of reconciling persisted state with messaging state."""
 
     undispatched_executions: tuple[UUID, ...] = ()
+    unacknowledged_commands: tuple[UUID, ...] = ()
     stale_executions: tuple[UUID, ...] = ()
     missing_responses: tuple[UUID, ...] = ()
+    uncertain_executions: tuple[UUID, ...] = ()
+    recovery_required: tuple[UUID, ...] = ()
+    retry_required: tuple[UUID, ...] = ()
+    manual_intervention: tuple[UUID, ...] = ()
+    timed_out: tuple[UUID, ...] = ()
     pending_outbox: tuple[UUID, ...] = ()
     dead_lettered_outbox: tuple[UUID, ...] = ()
     processed_inbox: int = 0
@@ -304,6 +311,7 @@ class ReconciliationService:
         stale_after_seconds: int = 900,
         authorizer: ExecutionAuthorizer | None = None,
         audit: AuditService | None = None,
+        timeouts: TimeoutEvaluator | None = None,
     ) -> None:
         self._executions = executions
         self._outbox = outbox
@@ -311,6 +319,7 @@ class ReconciliationService:
         self._stale_after = stale_after_seconds
         self._authorizer = authorizer or DenyAllExecutionAuthorizer()
         self._audit = audit
+        self._timeouts = timeouts
 
     def reconcile(
         self,
@@ -318,7 +327,7 @@ class ReconciliationService:
         project_id: UUID,
         now: datetime | None = None,
     ) -> ReconciliationReport:
-        """Report one project's undispatched, stale, and missing-response state."""
+        """Report one project's execution, command, and runtime-response gaps."""
         target = str(project_id)
         try:
             decision = self._authorizer.authorize(
@@ -338,10 +347,12 @@ class ReconciliationService:
             )
 
         current = now or datetime.now(UTC)
+        timed_out: tuple[UUID, ...] = ()
+        if self._timeouts is not None:
+            timed_out = self._timeouts.evaluate_timeouts(actor, project_id, now=current).interrupted
+
         records = [
-            record
-            for record in self._outbox.list_all()
-            if record.message.project_id == project_id
+            record for record in self._outbox.list_all() if record.message.project_id == project_id
         ]
         pending = tuple(
             record.message_id
@@ -351,46 +362,122 @@ class ReconciliationService:
         dead_lettered = tuple(
             record.message_id for record in records if record.status is OutboxStatus.DEAD_LETTERED
         )
-        dispatched: set[UUID] = {
+        dead_lettered_executions = {
             record.message.execution_id
             for record in records
-            if record.message.execution_id is not None and record.status is OutboxStatus.PUBLISHED
+            if record.status is OutboxStatus.DEAD_LETTERED
+            and record.message.execution_id is not None
         }
-        authorized = [
+        published_execution_commands = {
+            record.message.execution_id
+            for record in records
+            if record.message.message_type == "execution.requested"
+            and record.status is OutboxStatus.PUBLISHED
+            and record.message.execution_id is not None
+        }
+        executions = [
             execution
-            for execution in self._executions.list_executions({ExecutionState.AUTHORIZED})
+            for execution in self._executions.list_executions(set(ExecutionState))
             if execution.project_id == project_id
         ]
-        undispatched = tuple(
-            execution.id for execution in authorized if execution.id not in dispatched
-        )
+        sessions_by_execution = {
+            execution.id: self._executions.sessions_for_execution(execution.id)
+            for execution in executions
+        }
         active_states = {
             state
             for state in ExecutionState
             if not is_terminal(state) and state is not ExecutionState.INTERRUPTED
         }
+        undispatched = tuple(
+            execution.id
+            for execution in executions
+            if execution.state is ExecutionState.AUTHORIZED
+            and execution.id not in published_execution_commands
+        )
+        unacknowledged = tuple(
+            execution.id
+            for execution in executions
+            if execution.state is ExecutionState.AUTHORIZED
+            and execution.id in published_execution_commands
+            and self._expected_response_expired(
+                execution,
+                sessions_by_execution.get(execution.id, ()),
+                current,
+            )
+            and not self._has_runtime_reference(sessions_by_execution.get(execution.id, ()))
+        )
         stale = tuple(
             execution.id
-            for execution in self._executions.list_executions(active_states)
-            if execution.project_id == project_id
+            for execution in executions
+            if execution.state in active_states
             and current - execution.updated_at > timedelta(seconds=self._stale_after)
         )
         missing_responses = tuple(
             execution.id
-            for execution in self._executions.list_executions(
-                {ExecutionState.PROVISIONING, ExecutionState.RUNNING}
+            for execution in executions
+            if execution.state in active_states
+            and self._expected_response_expired(
+                execution,
+                sessions_by_execution.get(execution.id, ()),
+                current,
             )
-            if execution.project_id == project_id
-            and not self._executions.sessions_for_execution(execution.id)
         )
+        uncertain = tuple(
+            execution.id
+            for execution in executions
+            if (
+                execution.cancellation_requested_at is not None
+                and execution.cancellation_observed_at is None
+                and current - execution.cancellation_requested_at
+                > timedelta(seconds=self._stale_after)
+            )
+            or execution.id in dead_lettered_executions
+        )
+        recovery_required = tuple(
+            execution.id
+            for execution in executions
+            if execution.state is ExecutionState.INTERRUPTED
+        )
+        retry_required = tuple(dict.fromkeys((*undispatched, *unacknowledged, *missing_responses)))
+        manual_intervention = tuple(dict.fromkeys((*uncertain, *stale, *dead_lettered_executions)))
         return ReconciliationReport(
             undispatched_executions=undispatched,
+            unacknowledged_commands=unacknowledged,
             stale_executions=stale,
             missing_responses=missing_responses,
+            uncertain_executions=uncertain,
+            recovery_required=recovery_required,
+            retry_required=retry_required,
+            manual_intervention=manual_intervention,
+            timed_out=timed_out,
             pending_outbox=pending,
             dead_lettered_outbox=dead_lettered,
             processed_inbox=self._inbox.count(),
         )
+
+    def _expected_response_expired(
+        self,
+        execution: Execution,
+        sessions: Sequence[ExecutionSession],
+        current: datetime,
+    ) -> bool:
+        session = next(
+            (item for item in sessions if item.attempt == execution.attempt),
+            None,
+        )
+        return (
+            session is None
+            and execution.state
+            in {ExecutionState.AUTHORIZED, ExecutionState.PROVISIONING, ExecutionState.RUNNING}
+        ) or (
+            session is not None
+            and session.expected_response_by is not None
+            and session.expected_response_by <= current
+        )
+
+    def _has_runtime_reference(self, sessions: Sequence[ExecutionSession]) -> bool:
+        return any(session.runtime_reference is not None for session in sessions)
 
     def _audit_reconciliation_denial(
         self, actor: ActorContext, project_id: UUID, target: str

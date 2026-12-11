@@ -212,7 +212,12 @@ class OrchestrationPort(Protocol):
     def dispatch(self, envelope: DispatchEnvelope) -> RuntimeAcceptance:
         """Dispatch through verified runtime transport, or fail closed."""
 
-    def cancel(self, execution_id: UUID, attempt: int) -> None:
+    def cancel(
+        self,
+        execution_id: UUID,
+        attempt: int,
+        runtime_reference: str | None = None,
+    ) -> None:
         """Request runtime cancellation through a verified capability."""
 
     def request_approval(self, execution_id: UUID, attempt: int, operation: str) -> None:
@@ -277,7 +282,12 @@ class HermesCandidateAdapter:
         """Fail closed unless runtime dispatch is homologated."""
         self._require_transport(DISPATCH_CAPABILITY)
 
-    def cancel(self, execution_id: UUID, attempt: int) -> None:
+    def cancel(
+        self,
+        execution_id: UUID,
+        attempt: int,
+        runtime_reference: str | None = None,
+    ) -> None:
         """Fail closed unless runtime cancellation is homologated."""
         self._require_transport(CANCELLATION_CAPABILITY)
 

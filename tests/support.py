@@ -69,7 +69,7 @@ class RecordingOrchestrationAdapter:
     def __init__(self) -> None:
         self.translated: list[DispatchEnvelope] = []
         self.dispatched: list[DispatchEnvelope] = []
-        self.cancelled: list[tuple[object, int]] = []
+        self.cancelled: list[tuple[object, int, str | None]] = []
         self.events: list[RuntimeEvent] = []
         self.approvals: list[tuple[object, int, str]] = []
         self.approval_resolutions: list[dict[str, object]] = []
@@ -102,8 +102,13 @@ class RecordingOrchestrationAdapter:
             runtime_reference=f"recording://executions/{envelope.execution_id}/{envelope.attempt}",
         )
 
-    def cancel(self, execution_id: object, attempt: int) -> None:
-        self.cancelled.append((execution_id, attempt))
+    def cancel(
+        self,
+        execution_id: object,
+        attempt: int,
+        runtime_reference: str | None = None,
+    ) -> None:
+        self.cancelled.append((execution_id, attempt, runtime_reference))
 
     def request_approval(self, execution_id: object, attempt: int, operation: str) -> None:
         self.approvals.append((execution_id, attempt, operation))

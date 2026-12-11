@@ -88,6 +88,22 @@ class RabbitMqTopology:
             ),
         ),
         QueueSpec(
+            "specductor.execution.cancellation.retry",
+            arguments=(
+                ("x-message-ttl", 1000),
+                ("x-dead-letter-exchange", "specductor.commands"),
+                ("x-dead-letter-routing-key", "execution.cancellation.requested"),
+            ),
+        ),
+        QueueSpec(
+            "specductor.execution.timeout.retry",
+            arguments=(
+                ("x-message-ttl", 1000),
+                ("x-dead-letter-exchange", "specductor.commands"),
+                ("x-dead-letter-routing-key", "execution.timeout.requested"),
+            ),
+        ),
+        QueueSpec(
             "specductor.execution.events.retry",
             arguments=(
                 ("x-message-ttl", 1000),
@@ -110,6 +126,16 @@ class RabbitMqTopology:
         BindingSpec(
             "specductor.commands",
             "specductor.execution.commands",
+            "execution.cancellation.requested",
+        ),
+        BindingSpec(
+            "specductor.commands",
+            "specductor.execution.commands",
+            "execution.timeout.requested",
+        ),
+        BindingSpec(
+            "specductor.commands",
+            "specductor.execution.commands",
             "workspace.cleanup.requested",
         ),
         BindingSpec("specductor.events", "specductor.execution.events", "execution.*"),
@@ -118,6 +144,16 @@ class RabbitMqTopology:
             "specductor.retry",
             "specductor.execution.commands.retry",
             "execution.requested",
+        ),
+        BindingSpec(
+            "specductor.retry",
+            "specductor.execution.cancellation.retry",
+            "execution.cancellation.requested",
+        ),
+        BindingSpec(
+            "specductor.retry",
+            "specductor.execution.timeout.retry",
+            "execution.timeout.requested",
         ),
         BindingSpec("specductor.retry", "specductor.execution.events.retry", "execution.*"),
         BindingSpec("specductor.retry", "specductor.audit.events.retry", "audit.*"),
@@ -151,6 +187,10 @@ class RabbitMqTopology:
         """Return the retry queue for a message."""
         if message.message_type.startswith("audit."):
             return "specductor.audit.events.retry"
+        if message.message_type == "execution.cancellation.requested":
+            return "specductor.execution.cancellation.retry"
+        if message.message_type == "execution.timeout.requested":
+            return "specductor.execution.timeout.retry"
         if message.kind is MessageKind.COMMAND:
             return "specductor.execution.commands.retry"
         return "specductor.execution.events.retry"

@@ -29,6 +29,8 @@ def test_mvp_topology_is_durable_and_dead_lettered() -> None:
         "specductor.execution.events",
         "specductor.audit.events",
         "specductor.execution.commands.retry",
+        "specductor.execution.cancellation.retry",
+        "specductor.execution.timeout.retry",
         "specductor.execution.events.retry",
         "specductor.audit.events.retry",
         "specductor.dead-letter",
@@ -69,6 +71,22 @@ def test_message_routing_uses_platform_metadata() -> None:
     assert topology.route_for(command) == ("specductor.commands", "execution.requested")
     assert topology.queue_for(command) == "specductor.execution.commands"
     assert topology.retry_queue_for(command) == "specductor.execution.commands.retry"
+    cancellation = new_envelope(
+        message_type="execution.cancellation.requested",
+        producer="control-plane",
+        payload={},
+        kind=MessageKind.COMMAND,
+    )
+    timeout = new_envelope(
+        message_type="execution.timeout.requested",
+        producer="control-plane",
+        payload={},
+        kind=MessageKind.COMMAND,
+    )
+    assert topology.queue_for(cancellation) == "specductor.execution.commands"
+    assert topology.retry_queue_for(cancellation) == "specductor.execution.cancellation.retry"
+    assert topology.queue_for(timeout) == "specductor.execution.commands"
+    assert topology.retry_queue_for(timeout) == "specductor.execution.timeout.retry"
     assert topology.route_for(event) == ("specductor.events", "execution.completed")
     assert topology.queue_for(event) == "specductor.execution.events"
     assert topology.retry_queue_for(event) == "specductor.execution.events.retry"

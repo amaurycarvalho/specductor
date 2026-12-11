@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 def test_alembic_head_is_applied(session: Session) -> None:
     version = session.execute(text("select version_num from alembic_version")).scalar_one()
-    assert version == "0007_concurrency_safety"
+    assert version == "0008_runtime_cancellation"
 
 
 def test_expected_tables_exist(session: Session) -> None:
@@ -129,3 +129,25 @@ def test_terminal_state_triggers_exist(session: Session) -> None:
         "execution_requests_no_terminal_change",
         "approval_requests_no_terminal_change",
     } <= set(rows)
+
+
+def test_runtime_cancellation_and_expected_response_columns_exist(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select table_name, column_name from information_schema.columns "
+            "where (table_name = 'execution_requests' and column_name in ("
+            "'expected_response_seconds', 'deadline_at', "
+            "'cancellation_requested_at', 'cancellation_observed_at'"
+            ")) or (table_name = 'execution_sessions' and column_name in ("
+            "'expected_response_by', 'last_progress_at'"
+            "))"
+        )
+    )
+    assert {(row.table_name, row.column_name) for row in rows} == {
+        ("execution_requests", "expected_response_seconds"),
+        ("execution_requests", "deadline_at"),
+        ("execution_requests", "cancellation_requested_at"),
+        ("execution_requests", "cancellation_observed_at"),
+        ("execution_sessions", "expected_response_by"),
+        ("execution_sessions", "last_progress_at"),
+    }
