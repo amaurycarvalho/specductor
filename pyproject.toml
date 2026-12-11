@@ -9,6 +9,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "alembic>=1.13",
     "uuid6>=2024.7.10",
+    "pika>=1.5.1",
 ]
 
 [dependency-groups]
@@ -40,9 +41,12 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["pgserver", "pgserver.*"]
+module = ["pgserver", "pgserver.*", "pika", "pika.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "rabbitmq: requires a real RabbitMQ broker and PostgreSQL",
+]

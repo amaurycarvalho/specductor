@@ -15,5 +15,41 @@ services:
       timeout: 5s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:4.4.1-management@sha256:73dca939cbad888a3111f3db20800f1d30d6c66cae55339423bbfa4e7a425fb7
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER is required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:?RABBITMQ_VHOST is required}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:?RABBITMQ_VHOST is required}
+      RABBITMQ_APP_USER: ${RABBITMQ_APP_USER:?RABBITMQ_APP_USER is required}
+      RABBITMQ_APP_PASSWORD: ${RABBITMQ_APP_PASSWORD:?RABBITMQ_APP_PASSWORD is required}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - specductor-rabbitmq:/var/lib/rabbitmq
+      - ./docker/rabbitmq/init-users.sh:/etc/specductor/init-users.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "gosu rabbitmq rabbitmq-diagnostics -q ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - specductor-messaging-bridge
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
 volumes:
   specductor-postgres:
+  specductor-rabbitmq:
+
+networks:
+  specductor-messaging-bridge:
+    driver: bridge

@@ -44,11 +44,21 @@ class QueueSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class BindingSpec:
+    """A queue binding on a durable exchange."""
+
+    exchange: str
+    queue: str
+    routing_key: str
+
+
+@dataclass(frozen=True, slots=True)
 class RabbitMqTopology:
-    """The minimal durable MVP topology used by the platform."""
+    """The durable platform topology used by the real and in-memory brokers."""
 
     commands_exchange: ExchangeSpec = ExchangeSpec("specductor.commands")
     events_exchange: ExchangeSpec = ExchangeSpec("specductor.events")
+    retry_exchange: ExchangeSpec = ExchangeSpec("specductor.retry")
     dead_letter_exchange: ExchangeSpec = ExchangeSpec("specductor.dlx")
     queues: tuple[QueueSpec, ...] = (
         QueueSpec(
@@ -69,12 +79,81 @@ class RabbitMqTopology:
             "specductor.audit.events",
             arguments=(("x-dead-letter-exchange", "specductor.dlx"),),
         ),
+        QueueSpec(
+            "specductor.execution.commands.retry",
+            arguments=(
+                ("x-message-ttl", 1000),
+                ("x-dead-letter-exchange", "specductor.commands"),
+                ("x-dead-letter-routing-key", "execution.requested"),
+            ),
+        ),
+        QueueSpec(
+            "specductor.execution.events.retry",
+            arguments=(
+                ("x-message-ttl", 1000),
+                ("x-dead-letter-exchange", "specductor.events"),
+                ("x-dead-letter-routing-key", "execution.completed"),
+            ),
+        ),
+        QueueSpec(
+            "specductor.audit.events.retry",
+            arguments=(
+                ("x-message-ttl", 1000),
+                ("x-dead-letter-exchange", "specductor.events"),
+                ("x-dead-letter-routing-key", "audit.event"),
+            ),
+        ),
         QueueSpec("specductor.dead-letter"),
+    )
+    bindings: tuple[BindingSpec, ...] = (
+        BindingSpec("specductor.commands", "specductor.execution.commands", "execution.requested"),
+        BindingSpec(
+            "specductor.commands",
+            "specductor.execution.commands",
+            "workspace.cleanup.requested",
+        ),
+        BindingSpec("specductor.events", "specductor.execution.events", "execution.*"),
+        BindingSpec("specductor.events", "specductor.audit.events", "audit.*"),
+        BindingSpec(
+            "specductor.retry",
+            "specductor.execution.commands.retry",
+            "execution.requested",
+        ),
+        BindingSpec("specductor.retry", "specductor.execution.events.retry", "execution.*"),
+        BindingSpec("specductor.retry", "specductor.audit.events.retry", "audit.*"),
+        BindingSpec("specductor.dlx", "specductor.dead-letter", "#"),
     )
 
     def exchanges(self) -> tuple[ExchangeSpec, ...]:
         """Return every declared exchange."""
-        return (self.commands_exchange, self.events_exchange, self.dead_letter_exchange)
+        return (
+            self.commands_exchange,
+            self.events_exchange,
+            self.retry_exchange,
+            self.dead_letter_exchange,
+        )
+
+    def route_for(self, message: OperationEnvelope) -> tuple[str, str]:
+        """Return the exchange and routing key for a message."""
+        if message.kind is MessageKind.COMMAND:
+            return self.commands_exchange.name, message.message_type
+        return self.events_exchange.name, message.message_type
+
+    def queue_for(self, message: OperationEnvelope) -> str:
+        """Return the primary durable queue for a message."""
+        if message.message_type.startswith("audit."):
+            return "specductor.audit.events"
+        if message.kind is MessageKind.COMMAND:
+            return "specductor.execution.commands"
+        return "specductor.execution.events"
+
+    def retry_queue_for(self, message: OperationEnvelope) -> str:
+        """Return the retry queue for a message."""
+        if message.message_type.startswith("audit."):
+            return "specductor.audit.events.retry"
+        if message.kind is MessageKind.COMMAND:
+            return "specductor.execution.commands.retry"
+        return "specductor.execution.events.retry"
 
 
 DEFAULT_RABBITMQ_TOPOLOGY = RabbitMqTopology()
@@ -199,10 +278,4 @@ class InMemoryBroker:
         return tuple(item.message.message_id for item in self._queues.get(queue, ()))
 
     def _queue_for(self, message: OperationEnvelope) -> str:
-        if message.message_type.startswith("audit."):
-            return "specductor.audit.events"
-        if message.kind is MessageKind.COMMAND:
-            return "specductor.execution.commands"
-        if message.message_type.startswith("execution."):
-            return "specductor.execution.events"
-        return "specductor.execution.events"
+        return self.topology.queue_for(message)

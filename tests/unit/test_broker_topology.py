@@ -1,4 +1,4 @@
-from specductor.domain.messaging import new_envelope
+from specductor.domain.messaging import MessageKind, new_envelope
 from specductor.infrastructure.broker import (
     DEFAULT_BROKER_CREDENTIALS,
     DEFAULT_RABBITMQ_TOPOLOGY,
@@ -22,6 +22,58 @@ def test_mvp_topology_is_durable_and_dead_lettered() -> None:
     assert all(queue.durable for queue in topology.queues)
     assert any(queue.dead_letter_exchange == "specductor.dlx" for queue in topology.queues)
     assert any(queue.name == "specductor.dead-letter" for queue in topology.queues)
+    assert topology.retry_exchange.name == "specductor.retry"
+    assert any(queue.name.endswith(".retry") for queue in topology.queues)
+    assert {
+        "specductor.execution.commands",
+        "specductor.execution.events",
+        "specductor.audit.events",
+        "specductor.execution.commands.retry",
+        "specductor.execution.events.retry",
+        "specductor.audit.events.retry",
+        "specductor.dead-letter",
+    } <= {queue.name for queue in topology.queues}
+
+
+def test_bindings_cover_every_primary_and_retry_queue() -> None:
+    topology = DEFAULT_RABBITMQ_TOPOLOGY
+    bound_queues = {binding.queue for binding in topology.bindings}
+    assert {queue.name for queue in topology.queues} <= bound_queues
+    assert any(
+        binding.exchange == "specductor.dlx"
+        and binding.queue == "specductor.dead-letter"
+        and binding.routing_key == "#"
+        for binding in topology.bindings
+    )
+
+
+def test_message_routing_uses_platform_metadata() -> None:
+    topology = DEFAULT_RABBITMQ_TOPOLOGY
+    command = new_envelope(
+        message_type="execution.requested",
+        producer="control-plane",
+        payload={},
+        kind=MessageKind.COMMAND,
+    )
+    event = new_envelope(
+        message_type="execution.completed",
+        producer="adapter",
+        payload={},
+    )
+    audit = new_envelope(
+        message_type="audit.event",
+        producer="audit-trail",
+        payload={},
+    )
+
+    assert topology.route_for(command) == ("specductor.commands", "execution.requested")
+    assert topology.queue_for(command) == "specductor.execution.commands"
+    assert topology.retry_queue_for(command) == "specductor.execution.commands.retry"
+    assert topology.route_for(event) == ("specductor.events", "execution.completed")
+    assert topology.queue_for(event) == "specductor.execution.events"
+    assert topology.retry_queue_for(event) == "specductor.execution.events.retry"
+    assert topology.queue_for(audit) == "specductor.audit.events"
+    assert topology.retry_queue_for(audit) == "specductor.audit.events.retry"
 
 
 def test_broker_restart_retains_durable_queues() -> None:
