@@ -20,6 +20,7 @@ from specductor.domain.configuration_profile import (
     ProfileType,
 )
 from specductor.domain.errors import (
+    ArchivedProjectReadOnlyError,
     InvalidAssociationError,
     InvalidLifecycleTransitionError,
     InvalidProfileSelectionError,
@@ -218,6 +219,21 @@ class Project:
         """Return whether the project is in the terminal removed state."""
         return self.lifecycle is ProjectLifecycle.REMOVED
 
+    @property
+    def is_archived(self) -> bool:
+        """Return whether the project is in the historical read-only state."""
+        return self.lifecycle is ProjectLifecycle.ARCHIVED
+
+    @property
+    def is_visible_to_ordinary_lookup(self) -> bool:
+        """Return whether ordinary lookup may return this project."""
+        return self.lifecycle in {ProjectLifecycle.ACTIVE, ProjectLifecycle.SUSPENDED}
+
+    def ensure_writable(self) -> None:
+        """Reject content, configuration, and association mutations when archived."""
+        if self.is_archived:
+            raise ArchivedProjectReadOnlyError(self.id)
+
     def can_transition_to(self, target: ProjectLifecycle) -> bool:
         """Return whether a lifecycle transition is allowed."""
         return target in _ALLOWED_TRANSITIONS[self.lifecycle]
@@ -232,11 +248,28 @@ class Project:
 
     def change_slug(self, new_slug: ProjectSlug) -> Project:
         """Return the project with a new current slug and the old slug retained."""
+        self.ensure_writable()
         if new_slug == self.slug:
             return self
         if new_slug in self.aliases:
             raise InvalidProjectError("A retained alias cannot become the current slug")
         return replace(self, slug=new_slug, aliases=(*self.aliases, self.slug))
+
+    def change_display_name(self, display_name: str) -> Project:
+        """Return the project with a new display name."""
+        self.ensure_writable()
+        if not isinstance(display_name, str) or not display_name.strip():
+            raise InvalidProjectError("display_name must not be empty")
+        if display_name == self.display_name:
+            return self
+        return replace(self, display_name=display_name)
+
+    def change_profile_selections(
+        self, selections: tuple[ConfigurationProfileSelection, ...]
+    ) -> Project:
+        """Return the project with a new pinned configuration profile selection set."""
+        self.ensure_writable()
+        return replace(self, profile_selections=selections)
 
 
 @dataclass(frozen=True, slots=True)

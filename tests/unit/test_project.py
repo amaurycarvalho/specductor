@@ -7,6 +7,7 @@ from specductor.domain.configuration_profile import (
     ProfileType,
 )
 from specductor.domain.errors import (
+    ArchivedProjectReadOnlyError,
     InvalidAssociationError,
     InvalidLifecycleTransitionError,
     InvalidProfileSelectionError,
@@ -190,3 +191,32 @@ def test_association_older_than_now_orders_deterministically() -> None:
 def test_slug_rejects_invalid_format() -> None:
     with pytest.raises(InvalidProjectSlugError):
         ProjectSlug("Not Valid")
+
+
+def test_archived_project_rejects_identity_and_configuration_mutations() -> None:
+    archived = project(lifecycle=ProjectLifecycle.ARCHIVED)
+
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        archived.change_slug(ProjectSlug("acme-portal"))
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        archived.change_display_name("Acme Portal")
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        archived.change_profile_selections(selections())
+
+
+def test_suspended_project_is_not_read_only() -> None:
+    suspended = project(lifecycle=ProjectLifecycle.SUSPENDED)
+
+    renamed = suspended.change_slug(ProjectSlug("acme-portal"))
+    renamed = renamed.change_display_name("Acme Portal")
+    renamed = renamed.change_profile_selections(selections())
+
+    assert renamed.slug == ProjectSlug("acme-portal")
+    assert renamed.display_name == "Acme Portal"
+
+
+def test_ordinary_lookup_visibility_excludes_archived_and_removed() -> None:
+    assert project().is_visible_to_ordinary_lookup is True
+    assert project(lifecycle=ProjectLifecycle.SUSPENDED).is_visible_to_ordinary_lookup is True
+    assert project(lifecycle=ProjectLifecycle.ARCHIVED).is_visible_to_ordinary_lookup is False
+    assert project(lifecycle=ProjectLifecycle.REMOVED).is_visible_to_ordinary_lookup is False

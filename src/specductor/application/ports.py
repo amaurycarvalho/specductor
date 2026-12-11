@@ -7,6 +7,7 @@ from uuid import UUID
 
 from specductor.domain.actor import ActorContext
 from specductor.domain.audit import AuditEvent, AuditIncident, AuditQuery
+from specductor.domain.authorization import PrivilegedAuthorizationDecision
 from specductor.domain.configuration_profile import (
     AvailabilityStatus,
     ConfigurationProfile,
@@ -41,6 +42,9 @@ class ProjectStore(Protocol):
 
     def get_project(self, project_id: UUID) -> Project | None:
         """Load a project aggregate, or return None when it does not exist."""
+
+    def get_project_by_slug(self, slug: ProjectSlug) -> Project | None:
+        """Load a project by current slug or retained alias, if it exists."""
 
     def list_projects(self, states: Collection[ProjectLifecycle]) -> Sequence[Project]:
         """Return projects in the given lifecycle states."""
@@ -132,6 +136,19 @@ class AuditAccessPolicy(Protocol):
 
     def is_authorized(self, actor: ActorContext) -> bool:
         """Return whether the actor may read audit records."""
+
+
+class PrivilegedLookupAuthorizer(Protocol):
+    """Trusted authorization boundary for privileged project lookup.
+
+    Owned by the ``platform-security-governance`` capability. The returned
+    decision is the only accepted proof of privilege.
+    """
+
+    def authorize(
+        self, actor: ActorContext, operation: str, scope: str
+    ) -> PrivilegedAuthorizationDecision | None:
+        """Return a trusted decision for the actor, or None when it is not authorized."""
 
 
 class ProfileStore(Protocol):

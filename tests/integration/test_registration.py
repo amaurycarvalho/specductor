@@ -13,22 +13,31 @@ from specductor.application.profile_bootstrap import ensure_initial_profiles
 from specductor.application.registration import (
     ArchiveProjectCommand,
     AssociateRepositoryCommand,
+    ChangeProfileSelectionsCommand,
     CloseAssociationCommand,
+    PrivilegedProjectLookupCommand,
     ProjectRegistrationService,
     ReactivateProjectCommand,
     RegisterProjectCommand,
     RemoveProjectCommand,
+    RenameProjectCommand,
     RepositoryInput,
     SuspendProjectCommand,
     UnarchiveProjectCommand,
 )
 from specductor.domain.actor import ActorContext, ActorType
-from specductor.domain.audit import AuditQuery
+from specductor.domain.audit import AuditOutcome, AuditQuery
+from specductor.domain.authorization import (
+    PRIVILEGED_PROJECT_LOOKUP_OPERATION,
+    PRIVILEGED_PROJECT_LOOKUP_SCOPE,
+    PrivilegedAuthorizationDecision,
+)
 from specductor.domain.configuration_profile import (
     ConfigurationProfileSelection,
     ProfileType,
 )
 from specductor.domain.errors import (
+    ArchivedProjectReadOnlyError,
     DuplicateProjectSlugError,
     DuplicateRepositoryAssociationError,
     InvalidActorContextError,
@@ -36,8 +45,10 @@ from specductor.domain.errors import (
     InvalidProjectError,
     MissingRequiredProfileSelectionError,
     NoPrimaryRepositoryError,
+    PrivilegedProjectLookupDeniedError,
     ProfileNotFoundError,
     ProjectHasActiveExecutionsError,
+    ProjectNotFoundError,
     ProjectRemovedError,
     RepositoryHasActiveExecutionsError,
 )
@@ -137,6 +148,38 @@ class RecordingCleanup:
         self.calls.append(("clean_project", project_id))
 
 
+class AllowPrivilegedLookups:
+    def authorize(
+        self, actor: ActorContext, operation: str, scope: str
+    ) -> PrivilegedAuthorizationDecision:
+        return PrivilegedAuthorizationDecision(
+            actor_id=actor.actor_id, operation=operation, scope=scope
+        )
+
+
+class MismatchedPrivilegedLookups:
+    def authorize(
+        self, actor: ActorContext, operation: str, scope: str
+    ) -> PrivilegedAuthorizationDecision:
+        return PrivilegedAuthorizationDecision(
+            actor_id="someone-else", operation=operation, scope=scope
+        )
+
+
+class SpyProjectStore(SqlAlchemyProjectStore):
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        self.reads: list[tuple[str, object]] = []
+
+    def get_project(self, project_id: UUID):
+        self.reads.append(("id", project_id))
+        return super().get_project(project_id)
+
+    def get_project_by_slug(self, slug):
+        self.reads.append(("slug", slug))
+        return super().get_project_by_slug(slug)
+
+
 @pytest.fixture()
 def store(session: Session) -> SqlAlchemyProjectStore:
     return SqlAlchemyProjectStore(session)
@@ -173,6 +216,24 @@ def service(
     cleanup: RecordingCleanup,
 ) -> ProjectRegistrationService:
     return ProjectRegistrationService(store, registry, audit, executions, cleanup)
+
+
+@pytest.fixture()
+def privileged_service(
+    store: SqlAlchemyProjectStore,
+    registry: ProfileRegistry,
+    audit: AuditService,
+    executions: FakeExecutions,
+    cleanup: RecordingCleanup,
+) -> ProjectRegistrationService:
+    return ProjectRegistrationService(
+        store,
+        registry,
+        audit,
+        executions,
+        cleanup,
+        authorizer=AllowPrivilegedLookups(),
+    )
 
 
 def project_count(session: Session) -> int:
@@ -499,7 +560,12 @@ def test_lifecycle_visibility(
 
     admin_ids = {project.id for project in service.list_projects(admin=True)}
     assert admin_ids == {active.id, suspended.id, archived.id, removed.id}
-    assert service.get_project(removed.id).lifecycle is ProjectLifecycle.REMOVED
+    removed_record = next(
+        project for project in service.list_projects(admin=True) if project.id == removed.id
+    )
+    assert removed_record.lifecycle is ProjectLifecycle.REMOVED
+    with pytest.raises(ProjectNotFoundError):
+        service.get_project(removed.id)
 
 
 def test_removed_is_terminal_and_identity_is_not_reused(
@@ -517,7 +583,8 @@ def test_removed_is_terminal_and_identity_is_not_reused(
     with pytest.raises(DuplicateProjectSlugError):
         service.register(register_command("acme", external_id="9"))
 
-    assert service.get_project(project.id).id == project.id
+    admin_ids = {candidate.id for candidate in service.list_projects(admin=True)}
+    assert project.id in admin_ids
     assert project_count(session) == 1
 
 
@@ -612,6 +679,283 @@ def test_execution_reference_uses_canonical_identifiers(
     assert reference.project_id == project.id
     assert reference.repository_id == primary.repository_id
     assert reference.association_id == primary.id
+
+
+def test_archived_project_rejects_identity_changes(
+    store: SqlAlchemyProjectStore, service: ProjectRegistrationService
+) -> None:
+    project = service.register(register_command())
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        service.rename(
+            RenameProjectCommand(
+                project_id=project.id, slug="acme-portal", display_name="Acme Portal"
+            )
+        )
+
+    unchanged = store.get_project(project.id)
+    assert unchanged is not None
+    assert unchanged.slug.value == "acme"
+    assert unchanged.display_name == "Acme"
+    assert unchanged.lifecycle is ProjectLifecycle.ARCHIVED
+
+
+def test_archived_project_rejects_profile_selection_changes(
+    store: SqlAlchemyProjectStore, service: ProjectRegistrationService
+) -> None:
+    project = service.register(register_command())
+    before = store.get_project(project.id)
+    assert before is not None
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        service.change_profile_selections(
+            ChangeProfileSelectionsCommand(
+                actor=actor(), project_id=project.id, profile_selections=selections()
+            )
+        )
+
+    after = store.get_project(project.id)
+    assert after is not None
+    assert after.profile_selections == before.profile_selections
+
+
+def test_archived_project_rejects_association_changes_but_removal_closes_them(
+    store: SqlAlchemyProjectStore, service: ProjectRegistrationService
+) -> None:
+    project = service.register(register_command())
+    primary = service.require_primary_association(project.id)
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        service.associate(
+            AssociateRepositoryCommand(
+                actor=actor(), project_id=project.id, repository=repository_input("2", "acme")
+            )
+        )
+    with pytest.raises(ArchivedProjectReadOnlyError):
+        service.close_association(CloseAssociationCommand(actor=actor(), association_id=primary.id))
+
+    untouched = store.get_association(primary.id)
+    assert untouched is not None
+    assert untouched.status is AssociationStatus.ACTIVE
+
+    service.remove(
+        RemoveProjectCommand(actor=actor(), project_id=project.id, reason="done", confirmed=True)
+    )
+
+    closed = store.get_association(primary.id)
+    assert closed is not None
+    assert closed.status is AssociationStatus.CLOSED
+
+
+def test_archived_only_allows_governance_transitions(
+    service: ProjectRegistrationService,
+) -> None:
+    project = service.register(register_command())
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    with pytest.raises(InvalidLifecycleTransitionError):
+        service.suspend(
+            SuspendProjectCommand(actor=actor(), project_id=project.id, reason="maintenance")
+        )
+
+    unarchived = service.unarchive(UnarchiveProjectCommand(actor=actor(), project_id=project.id))
+    assert unarchived.lifecycle is ProjectLifecycle.ACTIVE
+
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+    removed = service.remove(
+        RemoveProjectCommand(actor=actor(), project_id=project.id, reason="done", confirmed=True)
+    )
+    assert removed.lifecycle is ProjectLifecycle.REMOVED
+
+
+def test_suspended_blocks_new_executions_but_not_content_mutations(
+    service: ProjectRegistrationService,
+) -> None:
+    project = service.register(register_command())
+
+    suspended = service.suspend(
+        SuspendProjectCommand(actor=actor(), project_id=project.id, reason="maintenance")
+    )
+    assert suspended.lifecycle is ProjectLifecycle.SUSPENDED
+    assert suspended.accepts_new_executions is False
+
+    renamed = service.rename(
+        RenameProjectCommand(project_id=project.id, slug="acme-portal", display_name="Acme Portal")
+    )
+    assert renamed.lifecycle is ProjectLifecycle.SUSPENDED
+    assert renamed.slug.value == "acme-portal"
+
+    updated = service.change_profile_selections(
+        ChangeProfileSelectionsCommand(
+            actor=actor(), project_id=project.id, profile_selections=selections()
+        )
+    )
+    assert updated.lifecycle is ProjectLifecycle.SUSPENDED
+
+    association = service.associate(
+        AssociateRepositoryCommand(
+            actor=actor(), project_id=project.id, repository=repository_input("2", "acme")
+        )
+    )
+    assert association.status is AssociationStatus.ACTIVE
+
+
+def test_ordinary_lookup_excludes_archived_and_removed_by_id_and_slug(
+    service: ProjectRegistrationService,
+) -> None:
+    active = service.register(register_command("active-proj", external_id="1"))
+    suspended = service.register(register_command("suspended-proj", external_id="2"))
+    archived = service.register(register_command("archived-proj", external_id="3"))
+    removed = service.register(register_command("removed-proj", external_id="4"))
+    aliased = service.register(register_command("alias-proj", external_id="5"))
+    service.rename(RenameProjectCommand(project_id=aliased.id, slug="alias-renamed"))
+
+    service.suspend(SuspendProjectCommand(actor=actor(), project_id=suspended.id, reason="hold"))
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=archived.id))
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=aliased.id))
+    service.remove(
+        RemoveProjectCommand(actor=actor(), project_id=removed.id, reason="done", confirmed=True)
+    )
+
+    assert service.get_project(active.id).id == active.id
+    assert service.get_project(suspended.id).id == suspended.id
+    assert service.get_project_by_slug("active-proj").id == active.id
+    assert service.get_project_by_slug("suspended-proj").id == suspended.id
+
+    for hidden in (archived, removed):
+        with pytest.raises(ProjectNotFoundError):
+            service.get_project(hidden.id)
+        with pytest.raises(ProjectNotFoundError):
+            service.get_project_by_slug(hidden.slug.value)
+    with pytest.raises(ProjectNotFoundError):
+        service.get_project_by_slug("alias-proj")
+    with pytest.raises(ProjectNotFoundError):
+        service.get_project_by_slug("alias-renamed")
+
+
+def test_privileged_lookup_returns_historical_records_for_authorized_actor(
+    privileged_service: ProjectRegistrationService, session: Session
+) -> None:
+    project = privileged_service.register(register_command())
+    primary = privileged_service.require_primary_association(project.id)
+    privileged_service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    archived = privileged_service.privileged_lookup(
+        PrivilegedProjectLookupCommand(actor=actor(), project_id=project.id)
+    )
+    assert archived.project.lifecycle is ProjectLifecycle.ARCHIVED
+    assert [association.id for association in archived.associations] == [primary.id]
+
+    by_slug = privileged_service.privileged_lookup(
+        PrivilegedProjectLookupCommand(actor=actor(), slug="acme")
+    )
+    assert by_slug.project.id == project.id
+
+    privileged_service.remove(
+        RemoveProjectCommand(actor=actor(), project_id=project.id, reason="done", confirmed=True)
+    )
+    removed = privileged_service.privileged_lookup(
+        PrivilegedProjectLookupCommand(actor=actor(), project_id=project.id)
+    )
+    assert removed.project.lifecycle is ProjectLifecycle.REMOVED
+    assert all(
+        association.status is AssociationStatus.CLOSED for association in removed.associations
+    )
+
+    records = SqlAlchemyAuditStore(session).query(
+        AuditQuery(action=PRIVILEGED_PROJECT_LOOKUP_OPERATION, limit=1000)
+    )
+    assert records
+    assert all(record.actor.actor_id == "admin-1" for record in records)
+    assert all(record.outcome is AuditOutcome.SUCCESS for record in records)
+
+
+def test_privileged_lookup_denies_untrusted_actor_before_repository_access(
+    session: Session,
+    registry: ProfileRegistry,
+    audit: AuditService,
+    executions: FakeExecutions,
+    cleanup: RecordingCleanup,
+) -> None:
+    store = SpyProjectStore(session)
+    service = ProjectRegistrationService(store, registry, audit, executions, cleanup)
+    project = service.register(register_command())
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+    store.reads.clear()
+
+    with pytest.raises(PrivilegedProjectLookupDeniedError):
+        service.privileged_lookup(
+            PrivilegedProjectLookupCommand(actor=actor(), project_id=project.id)
+        )
+
+    assert store.reads == []
+    denials = SqlAlchemyAuditStore(session).query(
+        AuditQuery(action=PRIVILEGED_PROJECT_LOOKUP_OPERATION, outcome=AuditOutcome.DENIED)
+    )
+    assert len(denials) == 1
+    assert denials[0].actor == actor()
+    assert denials[0].correlation_id is not None
+
+
+def test_privileged_lookup_rejects_a_decision_that_does_not_match_the_actor(
+    session: Session,
+    registry: ProfileRegistry,
+    audit: AuditService,
+    executions: FakeExecutions,
+    cleanup: RecordingCleanup,
+) -> None:
+    service = ProjectRegistrationService(
+        SqlAlchemyProjectStore(session),
+        registry,
+        audit,
+        executions,
+        cleanup,
+        authorizer=MismatchedPrivilegedLookups(),
+    )
+    project = service.register(register_command())
+    service.archive(ArchiveProjectCommand(actor=actor(), project_id=project.id))
+
+    with pytest.raises(PrivilegedProjectLookupDeniedError):
+        service.privileged_lookup(
+            PrivilegedProjectLookupCommand(actor=actor(), project_id=project.id)
+        )
+
+    denials = SqlAlchemyAuditStore(session).query(
+        AuditQuery(action=PRIVILEGED_PROJECT_LOOKUP_OPERATION, outcome=AuditOutcome.DENIED)
+    )
+    assert len(denials) == 1
+
+
+def test_privileged_lookup_scope_is_fixed_by_the_contract() -> None:
+    decision = PrivilegedAuthorizationDecision(
+        actor_id="admin-1",
+        operation=PRIVILEGED_PROJECT_LOOKUP_OPERATION,
+        scope=PRIVILEGED_PROJECT_LOOKUP_SCOPE,
+    )
+    assert decision.covers(
+        actor(), PRIVILEGED_PROJECT_LOOKUP_OPERATION, PRIVILEGED_PROJECT_LOOKUP_SCOPE
+    )
+    assert not decision.covers(actor(), PRIVILEGED_PROJECT_LOOKUP_OPERATION, "arbitrary:scope")
+
+
+def test_privileged_lookup_contract_has_no_reverse_dependencies() -> None:
+    source_root = Path(__file__).resolve().parents[2] / "src" / "specductor"
+    authorization = (source_root / "domain" / "authorization.py").read_text(encoding="utf-8")
+    registration = (source_root / "application" / "registration.py").read_text(encoding="utf-8")
+    assert "platform-security-governance" in authorization.lower()
+    for forbidden in (
+        "orchestration",
+        "provisioning",
+        "messaging",
+        "rabbitmq",
+        "outbox",
+        "inbox",
+    ):
+        assert forbidden not in authorization.lower()
+        assert forbidden not in registration.lower()
 
 
 def test_project_domain_has_no_execution_or_broker_concepts() -> None:

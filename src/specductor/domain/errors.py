@@ -84,6 +84,22 @@ class ProjectRemovedError(DomainError):
         self.project_id = project_id
 
 
+class ArchivedProjectReadOnlyError(DomainError):
+    """Raised when content or configuration of an archived project is mutated."""
+
+    def __init__(self, project_id: object) -> None:
+        super().__init__(f"Project is archived and read-only: {project_id!r}")
+        self.project_id = project_id
+
+
+class PrivilegedProjectLookupDeniedError(DomainError):
+    """Raised when a privileged project lookup lacks a trusted authorization decision."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Privileged project lookup denied for actor: {actor_id!r}")
+        self.actor_id = actor_id
+
+
 class ProjectHasActiveExecutionsError(DomainError):
     """Raised when an operation is blocked by active project executions."""
 

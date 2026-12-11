@@ -74,6 +74,15 @@ class SqlAlchemyProjectStore:
         model = self._session.get(ProjectModel, project_id)
         return None if model is None else _to_project_domain(model)
 
+    def get_project_by_slug(self, slug: ProjectSlug) -> Project | None:
+        statement = (
+            select(ProjectModel)
+            .join(ProjectSlugModel, ProjectSlugModel.project_id == ProjectModel.id)
+            .where(ProjectSlugModel.slug == slug.value)
+        )
+        model = self._session.scalar(statement)
+        return None if model is None else _to_project_domain(model)
+
     def list_projects(self, states: Collection[ProjectLifecycle]) -> Sequence[Project]:
         statement = (
             select(ProjectModel)

@@ -15,9 +15,19 @@ from uuid import UUID
 
 from specductor.application.audit import AuditService
 from specductor.application.configuration_profile import ProfileRegistry
-from specductor.application.ports import ExecutionStatePort, ProjectCleanupPort, ProjectStore
+from specductor.application.ports import (
+    ExecutionStatePort,
+    PrivilegedLookupAuthorizer,
+    ProjectCleanupPort,
+    ProjectStore,
+)
 from specductor.domain.actor import ActorContext
 from specductor.domain.audit import AuditEvent, AuditOutcome
+from specductor.domain.authorization import (
+    PRIVILEGED_PROJECT_LOOKUP_OPERATION,
+    PRIVILEGED_PROJECT_LOOKUP_SCOPE,
+    PrivilegedAuthorizationDecision,
+)
 from specductor.domain.configuration_profile import (
     ConfigurationProfileSelection,
     ProfileType,
@@ -33,6 +43,7 @@ from specductor.domain.errors import (
     InvalidProjectError,
     MissingRequiredProfileSelectionError,
     NoPrimaryRepositoryError,
+    PrivilegedProjectLookupDeniedError,
     ProjectHasActiveExecutionsError,
     ProjectNotFoundError,
     ProjectRemovedError,
@@ -89,6 +100,15 @@ class NoopProjectCleanup:
         return None
 
 
+class DenyAllPrivilegedLookups:
+    """Fail-closed authorizer used until the Control Plane boundary is wired."""
+
+    def authorize(
+        self, actor: ActorContext, operation: str, scope: str
+    ) -> PrivilegedAuthorizationDecision | None:
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class RepositoryInput:
     """Repository data supplied when registering or associating."""
@@ -114,10 +134,11 @@ class RegisterProjectCommand:
 
 @dataclass(frozen=True, slots=True)
 class RenameProjectCommand:
-    """Input for changing a project's current slug."""
+    """Input for changing a project's current slug and display name."""
 
     project_id: UUID
     slug: str
+    display_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +202,39 @@ class RemoveProjectCommand:
     confirmed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ChangeProfileSelectionsCommand:
+    """Input for changing a project's pinned configuration profile selections."""
+
+    actor: ActorContext
+    project_id: UUID
+    profile_selections: tuple[ConfigurationProfileSelection, ...]
+    supported_capabilities: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class PrivilegedProjectLookupCommand:
+    """Input for a privileged administrative or audit project lookup."""
+
+    actor: ActorContext
+    project_id: UUID | None = None
+    slug: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.project_id is None) == (self.slug is None):
+            raise InvalidProjectError(
+                "privileged lookup requires exactly one of project_id or slug"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PrivilegedProjectRecord:
+    """A historical project record returned only through privileged lookup."""
+
+    project: Project
+    associations: tuple[ProjectRepositoryAssociation, ...]
+
+
 class ProjectRegistrationService:
     """Register projects and govern their repositories and lifecycle."""
 
@@ -191,12 +245,14 @@ class ProjectRegistrationService:
         audit: AuditService,
         executions: ExecutionStatePort | None = None,
         cleanup: ProjectCleanupPort | None = None,
+        authorizer: PrivilegedLookupAuthorizer | None = None,
     ) -> None:
         self._projects = projects
         self._registry = registry
         self._audit = audit
         self._executions = executions or NoActiveExecutions()
         self._cleanup = cleanup or NoopProjectCleanup()
+        self._authorizer = authorizer or DenyAllPrivilegedLookups()
 
     def register(self, command: RegisterProjectCommand) -> Project:
         actor = _require_actor(command.actor)
@@ -266,12 +322,17 @@ class ProjectRegistrationService:
         project = self._load_project(command.project_id)
         if project.is_removed:
             raise ProjectRemovedError(command.project_id)
+        project.ensure_writable()
         new_slug = ProjectSlug(command.slug)
-        if new_slug == project.slug:
+        renamed = project
+        if command.display_name is not None:
+            renamed = renamed.change_display_name(command.display_name)
+        if new_slug != project.slug:
+            if self._projects.slug_exists(new_slug):
+                raise DuplicateProjectSlugError(new_slug.value)
+            renamed = renamed.change_slug(new_slug)
+        if renamed == project:
             return project
-        if self._projects.slug_exists(new_slug):
-            raise DuplicateProjectSlugError(new_slug.value)
-        renamed = project.change_slug(new_slug)
         try:
             self._projects.save_project(renamed)
             self._projects.commit()
@@ -280,11 +341,32 @@ class ProjectRegistrationService:
             raise
         return renamed
 
+    def change_profile_selections(self, command: ChangeProfileSelectionsCommand) -> Project:
+        _require_actor(command.actor)
+        project = self._load_project(command.project_id)
+        if project.is_removed:
+            raise ProjectRemovedError(command.project_id)
+        project.ensure_writable()
+        selections = self._validate_selections(
+            command.profile_selections, command.supported_capabilities
+        )
+        updated = project.change_profile_selections(selections)
+        if updated == project:
+            return project
+        try:
+            self._projects.save_project(updated)
+            self._projects.commit()
+        except Exception:
+            self._projects.rollback()
+            raise
+        return updated
+
     def associate(self, command: AssociateRepositoryCommand) -> ProjectRepositoryAssociation:
         actor = _require_actor(command.actor)
         project = self._load_project(command.project_id)
         if project.is_removed:
             raise ProjectRemovedError(command.project_id)
+        project.ensure_writable()
 
         correlation_id = new_uuid7()
         try:
@@ -336,10 +418,11 @@ class ProjectRegistrationService:
             raise AssociationNotFoundError(command.association_id)
         if association.status is AssociationStatus.CLOSED:
             return association
+        project = self._load_project(association.project_id)
+        project.ensure_writable()
         if self._executions.repository_has_active_executions(association.repository_id):
             raise RepositoryHasActiveExecutionsError(association.repository_id)
 
-        project = self._load_project(association.project_id)
         correlation_id = new_uuid7()
         try:
             closed = association.close(datetime.now(UTC))
@@ -467,7 +550,67 @@ class ProjectRegistrationService:
         return self._projects.list_projects(states)
 
     def get_project(self, project_id: UUID) -> Project:
-        return self._load_project(project_id)
+        project = self._load_project(project_id)
+        if not project.is_visible_to_ordinary_lookup:
+            raise ProjectNotFoundError(project_id)
+        return project
+
+    def get_project_by_slug(self, slug: str) -> Project:
+        project = self._projects.get_project_by_slug(ProjectSlug(slug))
+        if project is None or not project.is_visible_to_ordinary_lookup:
+            raise ProjectNotFoundError(slug)
+        return project
+
+    def privileged_lookup(self, command: PrivilegedProjectLookupCommand) -> PrivilegedProjectRecord:
+        actor = _require_actor(command.actor)
+        operation = PRIVILEGED_PROJECT_LOOKUP_OPERATION
+        scope = PRIVILEGED_PROJECT_LOOKUP_SCOPE
+        correlation_id = new_uuid7()
+        target = _describe_lookup_target(command)
+
+        decision = self._authorizer.authorize(actor, operation, scope)
+        if decision is None or not decision.covers(actor, operation, scope):
+            try:
+                self._audit.record(
+                    AuditEvent(
+                        entity_type="project",
+                        entity_id=target,
+                        action=operation,
+                        actor=actor,
+                        correlation_id=correlation_id,
+                        outcome=AuditOutcome.DENIED,
+                        metadata={"target": target, "scope": scope},
+                    )
+                )
+                self._projects.commit()
+            except Exception:
+                self._projects.rollback()
+                raise
+            raise PrivilegedProjectLookupDeniedError(actor.actor_id)
+
+        project = self._resolve_privileged_target(command)
+        associations = tuple(self._projects.associations_for_project(project.id))
+        try:
+            self._audit.record(
+                AuditEvent(
+                    entity_type="project",
+                    entity_id=str(project.id),
+                    action=operation,
+                    actor=actor,
+                    correlation_id=correlation_id,
+                    outcome=AuditOutcome.SUCCESS,
+                    metadata={
+                        "target": target,
+                        "scope": scope,
+                        "lifecycle": project.lifecycle.value,
+                    },
+                )
+            )
+            self._projects.commit()
+        except Exception:
+            self._projects.rollback()
+            raise
+        return PrivilegedProjectRecord(project=project, associations=associations)
 
     def require_primary_association(self, project_id: UUID) -> ProjectRepositoryAssociation:
         for association in self._projects.associations_for_project(project_id):
@@ -582,11 +725,30 @@ class ProjectRegistrationService:
         self._projects.add_repository(repository)
         return repository
 
+    def _resolve_privileged_target(self, command: PrivilegedProjectLookupCommand) -> Project:
+        if command.project_id is not None:
+            project = self._projects.get_project(command.project_id)
+            if project is None:
+                raise ProjectNotFoundError(command.project_id)
+            return project
+        if command.slug is not None:
+            project = self._projects.get_project_by_slug(ProjectSlug(command.slug))
+            if project is None:
+                raise ProjectNotFoundError(command.slug)
+            return project
+        raise InvalidProjectError("privileged lookup requires a project target")
+
     def _load_project(self, project_id: UUID) -> Project:
         project = self._projects.get_project(project_id)
         if project is None:
             raise ProjectNotFoundError(project_id)
         return project
+
+
+def _describe_lookup_target(command: PrivilegedProjectLookupCommand) -> str:
+    if command.project_id is not None:
+        return str(command.project_id)
+    return str(command.slug)
 
 
 def _require_actor(actor: ActorContext) -> ActorContext:
