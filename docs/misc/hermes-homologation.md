@@ -117,10 +117,11 @@ model:
 ```
 
 Use the Hermes model picker for the exact model IDs available in the pinned
-runtime:
+runtime. The command uses the Docker daemon selected by the current user and
+does not require host root:
 
 ```sh
-sudo docker-compose --profile hermes exec hermes hermes model
+docker-compose --profile hermes exec hermes hermes model
 ```
 
 Provider-specific keys are passed into the container by Compose. A key named
@@ -191,7 +192,7 @@ Three dimensions are reported separately:
 | Cancellation | Verified | An active `sleep` run accepted stop and reached terminal `cancelled` with no further turn output. |
 | Approvals / clarifications | Unverified | Runtime features are advertised, but platform request/response mapping remains disabled; no approval exchange was run. |
 | Recovery | Partially verified | Hermes restarted and the runtime group passed afterward; restart during an active execution and uncertain-outcome replay remain unverified. |
-| Isolation | Verified | Container has only the `specductor-hermes-data` volume, only `specductor-hermes-bridge`, `no-new-privileges`, and no Docker socket. `docker top` shows the Hermes gateway and supervisors running as UID 10000; only the s6 init/supervision parents run as root. |
+| Isolation | Verified | Container has only the `specductor-hermes-data` volume, only `specductor-hermes-bridge`, `no-new-privileges`, and no Docker socket. `docker top` shows the Hermes gateway and supervisors running as UID 10000; only the s6 init/supervision parents run as the container's root user. Host root is not involved. |
 | Credential redaction | Verified for adapter and startup logs | Adapter errors use bounded redaction; startup logs contained no credential values. Runtime workload logs were not exhaustively inspected. |
 | Timeout authority | Verified | Control Plane deadline evaluation interrupted the execution and dispatched runtime stop; the actual Hermes run reached terminal `cancelled`. |
 
@@ -266,7 +267,7 @@ reporting a skip as success.
 
 ```text
 docker inspect:
-  User: root (image entrypoint starts as root)
+  User: root (image entrypoint starts as the container root user)
   SecurityOpt: ["no-new-privileges:true"]
   Mounts: specductor_specductor-hermes-data -> /opt/data only
   Networks: specductor_specductor-hermes-bridge only
@@ -274,15 +275,17 @@ docker inspect:
 docker top:
   gateway process: UID 10000
   profile supervisors: UID 10000
-  s6 init/supervision parents: UID 0
+  s6 init/supervision parents: UID 0 (container root)
 
 docker socket check:
   no-docker-socket
 ```
 
-The Hermes application and gateway processes run as UID 10000. Root is limited
-to the s6 init/supervision parents needed to bootstrap and drop privileges. No
-PostgreSQL or RabbitMQ network exists for this container.
+The Hermes application and gateway processes run as UID 10000. The container's
+root identity is limited to the s6 init/supervision parents needed to bootstrap
+and drop privileges; it is not host root. Under Docker Rootless, container UID 0
+maps to an unprivileged subordinate UID on the host. No PostgreSQL or RabbitMQ
+network exists for this container.
 
 ## Separate RabbitMQ evidence
 

@@ -1,6 +1,6 @@
 # RabbitMQ Messaging Validation
 
-- Status: Verified against the pinned real broker on 2026-12-11
+- Status: Verified against the pinned real broker on a conventional Docker Engine daemon on 2026-12-11; Docker Rootless verification pending
 - Scope: Local RabbitMQ transport for the Control Plane messaging contract
 - Related: `openspec/changes/add-local-rabbitmq-messaging-infrastructure/`
 
@@ -61,21 +61,26 @@ The image itself is correct. The pinned image has no `USER` override and uses
 `docker-entrypoint.sh`, which recursively chowns `/var/lib/rabbitmq` to
 `rabbitmq:rabbitmq` before dropping privileges with `gosu rabbitmq`.
 
-The failure came from custom tooling that ran RabbitMQ CLI commands as root:
+The failure came from custom tooling that ran RabbitMQ CLI commands as the
+container's root account:
 
 - The Compose health check ran `rabbitmq-diagnostics -q ping` without a user
-  override, so Docker executed it as root.
+  override, so Docker executed it as the container root user.
 - `make messaging-up` used `docker-compose exec` without `--user`, so the health
-  wait ran as root.
+  wait ran as the container root user.
 - `make rabbitmq-init` also used `docker-compose exec` without `--user`, so
-  `rabbitmqctl` ran as root.
+  `rabbitmqctl` ran as the container root user.
 
 On a fresh volume, these commands can race the server before
 `/var/lib/rabbitmq/.erlang.cookie` exists. The Erlang CLI creates the cookie as
-the invoking user. A root invocation therefore creates a root-owned
-`0400` cookie after the image entrypoint has already completed its chown. The
-RabbitMQ server then starts as `rabbitmq` and cannot read the root-owned cookie,
+the invoking user. A container-root invocation therefore creates a cookie owned
+by container UID 0 after the image entrypoint has already completed its chown.
+The RabbitMQ server then starts as `rabbitmq` and cannot read that cookie,
 producing `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`.
+
+Host root is not required. Under Docker Rootless, container UID 0 maps to an
+unprivileged subordinate UID on the host; the same in-container identity rule
+still applies.
 
 ### Fix
 
@@ -86,10 +91,10 @@ All custom health and initialization commands now run as the image's
 - Health wait: `docker-compose exec --user rabbitmq ... rabbitmq-diagnostics`
 - Init: `docker-compose exec --user rabbitmq ... rabbitmqctl`
 
-The server still starts through the unmodified official entrypoint as root,
-performs its documented chown, and drops to `rabbitmq` with `gosu`. No volume
-contents are chowned or repaired by our tooling, and no broad permissions are
-granted.
+The server still starts through the unmodified official entrypoint as the
+container root user, performs its documented chown, and drops to `rabbitmq`
+with `gosu`. No volume contents are chowned or repaired by our tooling, and no
+broad permissions are granted.
 
 `make messaging-up` also removes only the existing RabbitMQ container before
 recreating it. This avoids a Docker Compose v1.29 compatibility failure where
@@ -172,15 +177,20 @@ Ping succeeded
 Broker restart verification:
 
 ```text
-sudo docker-compose restart rabbitmq
+docker-compose restart rabbitmq
 Restarting specductor_rabbitmq_1 ... done
-sudo docker-compose ps
+docker-compose ps
 ... Up (healthy)
-sudo docker-compose exec -T --user rabbitmq rabbitmq rabbitmq-diagnostics -q ping
+docker-compose exec -T --user rabbitmq rabbitmq rabbitmq-diagnostics -q ping
 Ping succeeded
 make rabbitmq-test
 10 passed, 232 deselected
 ```
+
+The commands are shown without privilege escalation because the project does not
+require host root. They use whichever Docker daemon the current user can reach.
+The historical evidence above was collected on a conventional Docker Engine
+daemon; rootless runtime verification is still pending.
 
 Existing-volume observation:
 
@@ -193,6 +203,19 @@ The existing volume remains usable and the broker is healthy. The official
 entrypoint repairs the cookie owner when needed but does not change the group;
 fresh volumes produce `999:999 400`, as verified by
 `make rabbitmq-volume-test`.
+
+### Docker runtime compatibility
+
+The broker service uses an unmodified official image, a named volume, loopback
+host ports, and in-container identities. It does not require privileged
+containers, Docker socket access, host UID/GID injection, or privileged ports.
+The disposable-volume test checks identities inside the container, so its
+assertions remain valid when container UID 999 maps to a subordinate host UID.
+
+Docker Rootless must provide cgroup v2 with systemd user delegation for the
+declared PID and resource limits. Rootless runtime verification of this service
+has not been recorded yet; the prerequisites and validation steps are in
+`docs/misc/local-container-services.md`.
 
 ### Remaining limitation
 

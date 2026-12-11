@@ -117,7 +117,9 @@ Database targets read `DATABASE_URL` from the shell (see `.env.example`) and sho
 
 The repository Compose file currently defines `postgres` and `rabbitmq`, plus the optional `hermes` profile. The full application stack (`control-plane`, `orchestrator`, and `provisioner`) remains owned by `add-local-compose-deployment`. These targets wrap `docker compose`; commands marked with `s=<service>` accept an optional service filter.
 
-For step-by-step local configuration and verification of PostgreSQL, RabbitMQ, and Hermes, see [Local Container Services Setup](docs/misc/local-container-services.md). Docker Compose v1.29.2 does not support `up --wait`; use `make messaging-up` and `make hermes-up` for those services.
+These targets use the Docker daemon selected by the current user's Docker CLI and daemon configuration. They do not call `sudo`, do not require `docker` group membership, and do not hard-code a socket path. On Linux, prefer Docker Rootless; with Docker Compose v1.29.2, export `DOCKER_HOST` because Compose v1 does not reliably follow Docker CLI contexts. Docker Compose v1.29.2 also does not support `up --wait`; use `make messaging-up` and `make hermes-up` for those services.
+
+For rootless, rootful, and Docker Desktop prerequisites plus step-by-step configuration and verification of PostgreSQL, RabbitMQ, and Hermes, see [Local Container Services Setup](docs/misc/local-container-services.md).
 
 | Target | Runs | Purpose |
 | --- | --- | --- |

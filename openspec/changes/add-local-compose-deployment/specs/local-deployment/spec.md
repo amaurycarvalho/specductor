@@ -26,7 +26,7 @@ The deployment profile SHALL keep distinct boundaries for Control Plane services
 
 ### Requirement: RabbitMQ broker service
 
-The deployment SHALL run RabbitMQ as a separate service using an official, version-pinned image, SHALL record the required broker version in release compatibility metadata, and SHALL NOT embed the broker in the platform image or require a custom broker image without a concrete justification.
+The deployment SHALL run RabbitMQ as a separate service using the canonical `local-messaging-environment` image reference and digest, SHALL record the required broker version in release compatibility metadata, and SHALL NOT embed the broker in the platform image or require a custom broker image without a concrete justification.
 
 #### Scenario: Inspecting the deployment
 
@@ -37,6 +37,25 @@ The deployment SHALL run RabbitMQ as a separate service using an official, versi
 
 - **WHEN** the platform image is built and published
 - **THEN** it does not contain the RabbitMQ broker
+
+### Requirement: Consumed local messaging contract
+
+The deployment SHALL consume the RabbitMQ contract owned by `local-messaging-environment`, including its approved image reference and digest, durable volume, cookie ownership and permissions, process identity, initialization and health behavior, operational commands, internal network connectivity, loopback-only host access, and integration-test reliability. It SHALL NOT maintain an independent copy of those technical decisions.
+
+#### Scenario: Mapping broker requirements
+
+- **WHEN** the deployment plan is reviewed
+- **THEN** each applicable RabbitMQ requirement is mapped to `local-messaging-environment` and the deployment references the canonical image digest rather than maintaining a second digest
+
+#### Scenario: Running host integration tests
+
+- **WHEN** local integration tests require broker access
+- **THEN** they use the canonical loopback AMQP and management access contract
+
+#### Scenario: Preserving broker ownership
+
+- **WHEN** the deployment specifies RabbitMQ behavior
+- **THEN** it references the canonical requirements instead of redefining them
 
 ### Requirement: Broker data persistence and lifecycle
 
@@ -63,12 +82,12 @@ The deployment SHALL define a broker health check and readiness expectation, ord
 
 ### Requirement: Broker network exposure and credentials
 
-The deployment SHALL keep RabbitMQ messaging and management interfaces on the internal platform network, SHALL NOT expose them publicly by default, and SHALL externalize broker credentials with scoped, least-privilege permissions per platform component.
+The deployment SHALL connect RabbitMQ to the internal platform network for service-to-service communication. It SHALL publish the canonical AMQP and management host access required by `local-messaging-environment` only on loopback for local diagnostics and integration tests, SHALL NOT publish those interfaces on non-loopback or public host addresses, and SHALL externalize broker credentials with scoped, least-privilege permissions per platform component.
 
 #### Scenario: Checking broker exposure
 
 - **WHEN** an operator inspects the running deployment
-- **THEN** RabbitMQ messaging and management ports are not reachable from outside the internal platform network
+- **THEN** RabbitMQ has internal network connectivity for platform services and any host-published AMQP or management interface is bound only to loopback
 
 #### Scenario: Using scoped credentials
 
@@ -160,6 +179,49 @@ The deployment assets SHALL declare the platform version, bundle version, databa
 
 - **WHEN** an operator selects a target release
 - **THEN** the bundle and release record identify the compatible platform image and configuration schema
+
+### Requirement: Consumed unprivileged runtime contract
+
+The local deployment SHALL consume and implement the applicable host privilege independence, exception governance, host-security mutation prohibition, container containment, runtime profile, Docker Compose compatibility, persistence, port exposure, resource-limit, and evidence requirements established by `establish-unprivileged-container-runtime-compatibility` without redefining them.
+
+#### Scenario: Mapping platform requirements
+
+- **WHEN** the deployment plan is reviewed
+- **THEN** each applicable platform requirement is mapped to a deployment decision and implementation task
+
+#### Scenario: Handling an exception
+
+- **WHEN** the deployment cannot satisfy an applicable platform requirement
+- **THEN** the exception follows the platform-wide exception governance requirement, including justification, scope, operational consequences, authorized approval, and less-privileged alternatives evaluation, and is not treated as a default deployment assumption
+
+#### Scenario: Preserving platform ownership
+
+- **WHEN** the deployment defines security or RabbitMQ behavior
+- **THEN** it consumes the existing platform and `local-messaging-environment` requirements rather than redefining them
+
+### Requirement: Runtime profile evidence
+
+The local deployment SHALL identify the conventional Docker Engine, Docker Rootless, and Docker Desktop runtime profiles it supports and SHALL record deployment-specific evidence under the evidence classification established by `deployment-and-operations`. It SHALL NOT claim compatibility for a profile without recorded evidence.
+
+#### Scenario: Static-only validation
+
+- **WHEN** only static or configuration validation exists
+- **THEN** it is recorded as static/configuration evidence and does not claim runtime compatibility
+
+#### Scenario: Claiming a runtime profile
+
+- **WHEN** the deployment claims support for a runtime profile
+- **THEN** evidence covers the applicable service startup, health, initialization, persistence, and integration checks for that profile
+
+#### Scenario: Unavailable runtime profile
+
+- **WHEN** a runtime profile cannot be tested
+- **THEN** its evidence remains pending rather than successful
+
+#### Scenario: Rootless profile claim
+
+- **WHEN** the deployment claims Docker Rootless compatibility
+- **THEN** evidence includes cookie ownership, subordinate UID/GID mapping, cgroup delegation, and actual resource-limit enforcement
 
 ### Requirement: Deployment portability
 
