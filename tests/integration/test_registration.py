@@ -60,7 +60,6 @@ from specductor.domain.project import (
     ProjectRepositoryAssociation,
     Repository,
 )
-from specductor.infrastructure import models
 from specductor.infrastructure.audit_repository import SqlAlchemyAuditStore
 from specductor.infrastructure.models import (
     ProjectModel,
@@ -967,9 +966,6 @@ def test_privileged_lookup_contract_has_no_reverse_dependencies() -> None:
 
 
 def test_project_domain_has_no_execution_or_broker_concepts() -> None:
-    for name in ("ExecutionRequestModel", "ExecutionSessionModel", "OutboxModel", "InboxModel"):
-        assert not hasattr(models, name)
-
     project_source = (
         (Path(__file__).resolve().parents[2] / "src" / "specductor" / "domain" / "project.py")
         .read_text(encoding="utf-8")

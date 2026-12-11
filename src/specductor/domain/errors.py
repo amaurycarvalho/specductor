@@ -153,6 +153,93 @@ class InvalidActorContextError(DomainError):
     """Raised when an actor context is missing, incomplete, or invalid."""
 
 
+class InvalidExecutionError(DomainError):
+    """Raised when an execution record violates an invariant."""
+
+
+class InvalidExecutionTransitionError(DomainError):
+    """Raised when an execution lifecycle transition is not allowed."""
+
+    def __init__(self, from_state: object, to_state: object) -> None:
+        super().__init__(f"Invalid execution transition: {from_state!r} -> {to_state!r}")
+        self.from_state = from_state
+        self.to_state = to_state
+
+
+class ExecutionNotFoundError(DomainError):
+    """Raised when a requested execution does not exist."""
+
+    def __init__(self, execution_id: object) -> None:
+        super().__init__(f"Execution not found: {execution_id!r}")
+        self.execution_id = execution_id
+
+
+class ExecutionNotEligibleError(DomainError):
+    """Raised when project state does not permit a new execution."""
+
+    def __init__(self, project_id: object, reason: str) -> None:
+        super().__init__(f"Project {project_id!r} is not eligible for execution: {reason}")
+        self.project_id = project_id
+        self.reason = reason
+
+
+class CapabilityDeniedError(DomainError):
+    """Raised when a requested capability exceeds the authorized policy."""
+
+    def __init__(self, capabilities: object) -> None:
+        super().__init__(f"Requested capabilities are not authorized: {capabilities!r}")
+        self.capabilities = capabilities
+
+
+class ExecutionAuthorizationDeniedError(DomainError):
+    """Raised when an execution operation lacks a trusted covering decision."""
+
+    def __init__(self, actor_id: object, operation: object, target: object) -> None:
+        super().__init__(
+            f"Execution operation denied for actor {actor_id!r}: "
+            f"operation={operation!r}, target={target!r}"
+        )
+        self.actor_id = actor_id
+        self.operation = operation
+        self.target = target
+
+
+class PolicyAdministrationDeniedError(DomainError):
+    """Raised when an actor lacks authorization to administer trusted policy."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Policy administration denied for actor: {actor_id!r}")
+        self.actor_id = actor_id
+
+
+class InvalidExecutionIdentityError(DomainError):
+    """Raised when a report does not match the bound execution identity."""
+
+
+class ApprovalNotFoundError(DomainError):
+    """Raised when a requested approval does not exist."""
+
+    def __init__(self, approval_id: object) -> None:
+        super().__init__(f"Approval request not found: {approval_id!r}")
+        self.approval_id = approval_id
+
+
+class ApprovalAlreadyResolvedError(DomainError):
+    """Raised when a decided approval is decided again."""
+
+    def __init__(self, approval_id: object) -> None:
+        super().__init__(f"Approval request is already resolved: {approval_id!r}")
+        self.approval_id = approval_id
+
+
+class SelfApprovalError(DomainError):
+    """Raised when a runtime attempts to approve its own request."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Self-approval is not permitted for actor: {actor_id!r}")
+        self.actor_id = actor_id
+
+
 class InvalidEnvelopeError(DomainError):
     """Raised when a platform message envelope is missing required structure."""
 

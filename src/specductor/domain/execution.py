@@ -1,0 +1,497 @@
+"""Execution lifecycle domain.
+
+Defines the Control Plane governed execution contract, execution aggregate,
+state machine, platform event classification, recovery decisions, and approval
+records. The domain is plain Python and does not depend on a broker, adapter, or
+runtime-specific protocol.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from enum import StrEnum
+from uuid import UUID
+
+from specductor.domain.actor import ActorContext, ActorType
+from specductor.domain.errors import (
+    ApprovalAlreadyResolvedError,
+    InvalidExecutionError,
+    InvalidExecutionTransitionError,
+)
+from specductor.domain.ids import new_uuid7
+
+EXECUTION_CONTRACT_VERSION = 1
+PLATFORM_EVENT_SCHEMA_VERSION = 1
+
+
+class ExecutionState(StrEnum):
+    """The explicit Control Plane execution lifecycle states."""
+
+    RECEIVED = "received"
+    AUTHORIZED = "authorized"
+    PROVISIONING = "provisioning"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+_TERMINAL_STATES = frozenset(
+    {ExecutionState.SUCCEEDED, ExecutionState.FAILED, ExecutionState.CANCELLED}
+)
+
+_ALLOWED_TRANSITIONS: dict[ExecutionState, frozenset[ExecutionState]] = {
+    ExecutionState.RECEIVED: frozenset({ExecutionState.AUTHORIZED, ExecutionState.FAILED}),
+    ExecutionState.AUTHORIZED: frozenset(
+        {ExecutionState.PROVISIONING, ExecutionState.CANCELLED, ExecutionState.INTERRUPTED}
+    ),
+    ExecutionState.PROVISIONING: frozenset(
+        {
+            ExecutionState.RUNNING,
+            ExecutionState.FAILED,
+            ExecutionState.CANCELLED,
+            ExecutionState.INTERRUPTED,
+        }
+    ),
+    ExecutionState.RUNNING: frozenset(
+        {
+            ExecutionState.SUCCEEDED,
+            ExecutionState.FAILED,
+            ExecutionState.CANCELLED,
+            ExecutionState.INTERRUPTED,
+        }
+    ),
+    ExecutionState.INTERRUPTED: frozenset(
+        {
+            ExecutionState.AUTHORIZED,
+            ExecutionState.CANCELLED,
+            ExecutionState.FAILED,
+        }
+    ),
+    ExecutionState.SUCCEEDED: frozenset(),
+    ExecutionState.FAILED: frozenset(),
+    ExecutionState.CANCELLED: frozenset(),
+}
+
+
+class RecoveryDecision(StrEnum):
+    """An authorized decision after an execution is interrupted."""
+
+    RETRY = "retry"
+    CLEANUP = "cleanup"
+    ABANDON = "abandon"
+
+
+class PlatformEventType(StrEnum):
+    """Stable platform-level execution lifecycle events."""
+
+    ACCEPTED = "execution.accepted"
+    REJECTED = "execution.rejected"
+    PROVISIONING = "execution.provisioning"
+    PROGRESSED = "execution.progressed"
+    COMPLETED = "execution.completed"
+    FAILED = "execution.failed"
+    TIMED_OUT = "execution.timed_out"
+    CANCELLED = "execution.cancelled"
+    INTERRUPTED = "execution.interrupted"
+
+
+_EVENT_STATES: dict[PlatformEventType, ExecutionState] = {
+    PlatformEventType.ACCEPTED: ExecutionState.AUTHORIZED,
+    PlatformEventType.REJECTED: ExecutionState.FAILED,
+    PlatformEventType.PROVISIONING: ExecutionState.PROVISIONING,
+    PlatformEventType.PROGRESSED: ExecutionState.RUNNING,
+    PlatformEventType.COMPLETED: ExecutionState.SUCCEEDED,
+    PlatformEventType.FAILED: ExecutionState.FAILED,
+    PlatformEventType.TIMED_OUT: ExecutionState.INTERRUPTED,
+    PlatformEventType.CANCELLED: ExecutionState.CANCELLED,
+    PlatformEventType.INTERRUPTED: ExecutionState.INTERRUPTED,
+}
+
+_RUNTIME_EVENT_MAP: dict[str, PlatformEventType | None] = {
+    "session.created": PlatformEventType.PROVISIONING,
+    "session.activated": PlatformEventType.PROGRESSED,
+    "execution.accepted": PlatformEventType.ACCEPTED,
+    "execution.rejected": PlatformEventType.REJECTED,
+    "execution.provisioning": PlatformEventType.PROVISIONING,
+    "execution.started": PlatformEventType.PROGRESSED,
+    "execution.progressed": PlatformEventType.PROGRESSED,
+    "execution.completed": PlatformEventType.COMPLETED,
+    "execution.failed": PlatformEventType.FAILED,
+    "execution.timed_out": PlatformEventType.TIMED_OUT,
+    "execution.cancelled": PlatformEventType.CANCELLED,
+    "execution.interrupted": PlatformEventType.INTERRUPTED,
+    "connection.opened": None,
+    "connection.closed": None,
+    "message.delivered": None,
+    "stream.closed": None,
+}
+
+
+def is_terminal(state: ExecutionState) -> bool:
+    """Return whether the state is terminal."""
+    return state in _TERMINAL_STATES
+
+
+def map_runtime_event(name: str) -> PlatformEventType | None:
+    """Map a runtime event to a platform event, or None when unmapped."""
+    return _RUNTIME_EVENT_MAP.get(name)
+
+
+def state_for_event(event: PlatformEventType) -> ExecutionState:
+    """Return the lifecycle state a platform event transitions to."""
+    return _EVENT_STATES[event]
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceReference:
+    """A non-secret reference to evidence produced or consumed by an execution."""
+
+    kind: str
+    reference: str
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.kind.strip() or not self.reference.strip():
+            raise InvalidExecutionError("evidence kind and reference must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionContract:
+    """The versioned, authorized execution contract record."""
+
+    execution_id: UUID
+    project_id: UUID
+    repository_id: UUID
+    association_id: UUID
+    workspace_reference: str
+    specification_reference: str
+    objective: str
+    requested_operation: str
+    authorized_capabilities: frozenset[str]
+    timeout_seconds: int
+    approval_requirements: frozenset[str]
+    correlation_id: UUID
+    requesting_actor: ActorContext
+    tracing_id: UUID = field(default_factory=new_uuid7)
+    schema_version: int = EXECUTION_CONTRACT_VERSION
+    recovery_policy: str = "manual"
+    status_channel: str = "execution.events"
+
+    def __post_init__(self) -> None:
+        for name in ("execution_id", "project_id", "repository_id", "association_id"):
+            if not isinstance(getattr(self, name), UUID):
+                raise InvalidExecutionError(f"{name} must be a UUID")
+        if not isinstance(self.requesting_actor, ActorContext):
+            raise InvalidExecutionError("execution contract requires an actor context")
+        for name in (
+            "workspace_reference",
+            "specification_reference",
+            "objective",
+            "requested_operation",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidExecutionError(f"{name} must be a non-empty string")
+        if not isinstance(self.correlation_id, UUID) or not isinstance(self.tracing_id, UUID):
+            raise InvalidExecutionError("correlation and tracing identifiers must be UUIDs")
+        if not isinstance(self.timeout_seconds, int) or self.timeout_seconds < 1:
+            raise InvalidExecutionError("timeout_seconds must be a positive integer")
+        if not isinstance(self.schema_version, int) or self.schema_version < 1:
+            raise InvalidExecutionError("schema_version must be at least 1")
+        if not all(isinstance(item, str) and item.strip() for item in self.authorized_capabilities):
+            raise InvalidExecutionError("authorized capabilities must be non-empty strings")
+        if not all(isinstance(item, str) and item.strip() for item in self.approval_requirements):
+            raise InvalidExecutionError("approval requirements must be non-empty strings")
+
+
+@dataclass(frozen=True, slots=True)
+class Execution:
+    """The persisted execution aggregate."""
+
+    contract: ExecutionContract
+    state: ExecutionState = ExecutionState.RECEIVED
+    attempt: int = 1
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    failure_reason: str | None = None
+    cancellation_reason: str | None = None
+    evidence: tuple[EvidenceReference, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.contract, ExecutionContract):
+            raise InvalidExecutionError("an execution requires a contract")
+        if not isinstance(self.state, ExecutionState):
+            raise InvalidExecutionError("state must be an ExecutionState")
+        if not isinstance(self.attempt, int) or self.attempt < 1:
+            raise InvalidExecutionError("attempt must be a positive integer")
+        if self.created_at.tzinfo is None or self.updated_at.tzinfo is None:
+            raise InvalidExecutionError("execution timestamps must be timezone-aware")
+
+    @property
+    def id(self) -> UUID:
+        """Return the canonical execution identifier."""
+        return self.contract.execution_id
+
+    @property
+    def project_id(self) -> UUID:
+        """Return the bound project identity."""
+        return self.contract.project_id
+
+    @property
+    def repository_id(self) -> UUID:
+        """Return the bound repository identity."""
+        return self.contract.repository_id
+
+    @property
+    def association_id(self) -> UUID:
+        """Return the bound association identity."""
+        return self.contract.association_id
+
+    @property
+    def is_terminal(self) -> bool:
+        """Return whether the execution has reached a terminal state."""
+        return is_terminal(self.state)
+
+    def can_transition_to(self, target: ExecutionState) -> bool:
+        """Return whether the transition is allowed."""
+        return target in _ALLOWED_TRANSITIONS[self.state]
+
+    def transition_to(
+        self,
+        target: ExecutionState,
+        *,
+        now: datetime | None = None,
+        failure_reason: str | None = None,
+    ) -> Execution:
+        """Return the execution moved to an allowed state."""
+        if target is self.state:
+            return self
+        if not self.can_transition_to(target):
+            raise InvalidExecutionTransitionError(self.state, target)
+        return replace(
+            self,
+            state=target,
+            updated_at=now or datetime.now(UTC),
+            failure_reason=failure_reason if target is ExecutionState.FAILED else None,
+        )
+
+    def cancel(self, reason: str, *, now: datetime | None = None) -> Execution:
+        """Return the execution cancelled with a recorded reason."""
+        if not reason.strip():
+            raise InvalidExecutionError("cancellation requires a reason")
+        if self.state is ExecutionState.CANCELLED:
+            return self
+        cancelled = self.transition_to(ExecutionState.CANCELLED, now=now)
+        return replace(cancelled, cancellation_reason=reason)
+
+    def interrupt(self, reason: str, *, now: datetime | None = None) -> Execution:
+        """Return the execution interrupted with a recorded reason."""
+        if not reason.strip():
+            raise InvalidExecutionError("interruption requires a reason")
+        interrupted = self.transition_to(ExecutionState.INTERRUPTED, now=now)
+        return replace(interrupted, failure_reason=reason)
+
+    def resolve_recovery(
+        self, decision: RecoveryDecision, *, now: datetime | None = None
+    ) -> Execution:
+        """Return the execution moved by an authorized recovery decision."""
+        current = now or datetime.now(UTC)
+        if decision is RecoveryDecision.RETRY:
+            if self.state is not ExecutionState.INTERRUPTED:
+                raise InvalidExecutionTransitionError(self.state, ExecutionState.AUTHORIZED)
+            return replace(
+                self,
+                state=ExecutionState.AUTHORIZED,
+                attempt=self.attempt + 1,
+                failure_reason=None,
+                updated_at=current,
+            )
+        if decision is RecoveryDecision.CLEANUP:
+            return self.cancel("Interrupted execution cleaned up", now=current)
+        return self.transition_to(
+            ExecutionState.FAILED,
+            now=current,
+            failure_reason="Interrupted execution abandoned",
+        )
+
+    def with_evidence(self, *evidence: EvidenceReference) -> Execution:
+        """Return the execution with appended evidence references."""
+        return replace(self, evidence=(*self.evidence, *evidence))
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchEnvelope:
+    """The versioned platform dispatch contract handed to an adapter."""
+
+    execution_id: UUID
+    project_id: UUID
+    repository_id: UUID
+    association_id: UUID
+    workspace_reference: str
+    requested_operation: str
+    objective: str
+    specification_reference: str
+    authorized_capabilities: frozenset[str]
+    timeout_seconds: int
+    approval_requirements: frozenset[str]
+    correlation_id: UUID
+    tracing_id: UUID
+    attempt: int
+    schema_version: int = EXECUTION_CONTRACT_VERSION
+
+    @classmethod
+    def from_execution(cls, execution: Execution) -> DispatchEnvelope:
+        """Build the dispatch envelope from an authorized execution."""
+        contract = execution.contract
+        return cls(
+            execution_id=contract.execution_id,
+            project_id=contract.project_id,
+            repository_id=contract.repository_id,
+            association_id=contract.association_id,
+            workspace_reference=contract.workspace_reference,
+            requested_operation=contract.requested_operation,
+            objective=contract.objective,
+            specification_reference=contract.specification_reference,
+            authorized_capabilities=contract.authorized_capabilities,
+            timeout_seconds=contract.timeout_seconds,
+            approval_requirements=contract.approval_requirements,
+            correlation_id=contract.correlation_id,
+            tracing_id=contract.tracing_id,
+            attempt=execution.attempt,
+            schema_version=contract.schema_version,
+        )
+
+    def to_mapping(self) -> dict[str, object]:
+        """Return a transport-neutral representation of the dispatch."""
+        return {
+            "execution_id": str(self.execution_id),
+            "project_id": str(self.project_id),
+            "repository_id": str(self.repository_id),
+            "association_id": str(self.association_id),
+            "workspace_reference": self.workspace_reference,
+            "requested_operation": self.requested_operation,
+            "objective": self.objective,
+            "specification_reference": self.specification_reference,
+            "authorized_capabilities": sorted(self.authorized_capabilities),
+            "timeout_seconds": self.timeout_seconds,
+            "approval_requirements": sorted(self.approval_requirements),
+            "correlation_id": str(self.correlation_id),
+            "tracing_id": str(self.tracing_id),
+            "attempt": self.attempt,
+            "schema_version": self.schema_version,
+        }
+
+
+class ApprovalStatus(StrEnum):
+    """The governance state of an approval request."""
+
+    PENDING = "pending"
+    GRANTED = "granted"
+    REJECTED = "rejected"
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalRequest:
+    """A runtime approval or clarification request pending a governance decision."""
+
+    execution_id: UUID
+    attempt: int
+    operation: str
+    requested_by: ActorContext
+    self_approval_claimed: bool = False
+    status: ApprovalStatus = ApprovalStatus.PENDING
+    id: UUID = field(default_factory=new_uuid7)
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    decided_by: ActorContext | None = None
+    decided_at: datetime | None = None
+    decision_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution_id, UUID):
+            raise InvalidExecutionError("approval requires an execution identity")
+        if not self.operation.strip():
+            raise InvalidExecutionError("approval requires an operation")
+        if not isinstance(self.requested_by, ActorContext):
+            raise InvalidExecutionError("approval requires a requesting actor context")
+
+    def grant(
+        self, actor: ActorContext, reason: str, *, now: datetime | None = None
+    ) -> ApprovalRequest:
+        """Return the approval granted by an authorized human decision."""
+        return self._decide(ApprovalStatus.GRANTED, actor, reason, now)
+
+    def reject(
+        self, actor: ActorContext, reason: str, *, now: datetime | None = None
+    ) -> ApprovalRequest:
+        """Return the approval rejected by an authorized human decision."""
+        return self._decide(ApprovalStatus.REJECTED, actor, reason, now)
+
+    def _decide(
+        self,
+        status: ApprovalStatus,
+        actor: ActorContext,
+        reason: str,
+        now: datetime | None,
+    ) -> ApprovalRequest:
+        if self.status is not ApprovalStatus.PENDING:
+            raise ApprovalAlreadyResolvedError(self.id)
+        if not isinstance(actor, ActorContext) or actor.actor_type is not ActorType.HUMAN:
+            raise InvalidExecutionError("approval decisions require a human actor context")
+        if not reason.strip():
+            raise InvalidExecutionError("approval decisions require a reason")
+        return replace(
+            self,
+            status=status,
+            decided_by=actor,
+            decided_at=now or datetime.now(UTC),
+            decision_reason=reason,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionSession:
+    """A persisted runtime session associated with one execution attempt."""
+
+    execution_id: UUID
+    attempt: int
+    state: ExecutionState
+    runtime_reference: str | None = None
+    id: UUID = field(default_factory=new_uuid7)
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution_id, UUID):
+            raise InvalidExecutionError("session requires an execution identity")
+        if self.attempt < 1:
+            raise InvalidExecutionError("session attempt must be positive")
+        if not isinstance(self.state, ExecutionState):
+            raise InvalidExecutionError("session state must be an ExecutionState")
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionEvent:
+    """A persisted platform event or diagnostic runtime event."""
+
+    execution_id: UUID
+    attempt: int
+    event_type: str
+    payload: Mapping[str, object] = field(default_factory=dict)
+    diagnostic: bool = False
+    sequence: int = 0
+    id: UUID = field(default_factory=new_uuid7)
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.execution_id, UUID):
+            raise InvalidExecutionError("event requires an execution identity")
+        if not self.event_type.strip():
+            raise InvalidExecutionError("event requires an event type")
+        if self.sequence < 0:
+            raise InvalidExecutionError("event sequence must not be negative")
+        if self.occurred_at.tzinfo is None:
+            raise InvalidExecutionError("event occurred_at must be timezone-aware")

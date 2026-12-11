@@ -273,6 +273,25 @@ class Project:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectExecutionEligibility:
+    """Read-only project state consumed by the execution lifecycle boundary."""
+
+    lifecycle: ProjectLifecycle
+    primary_repository_id: UUID | None = None
+    primary_association_id: UUID | None = None
+
+    @property
+    def has_primary_repository(self) -> bool:
+        """Return whether the project has a primary active association."""
+        return self.primary_repository_id is not None and self.primary_association_id is not None
+
+    @property
+    def accepts_new_executions(self) -> bool:
+        """Return whether the project state permits a new execution."""
+        return self.lifecycle is ProjectLifecycle.ACTIVE and self.has_primary_repository
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionRelationshipReference:
     """Canonical identifiers an execution record uses to reference project context."""
 

@@ -54,6 +54,7 @@ from specductor.domain.project import (
     AssociationStatus,
     ExecutionRelationshipReference,
     Project,
+    ProjectExecutionEligibility,
     ProjectLifecycle,
     ProjectRepositoryAssociation,
     ProjectSlug,
@@ -625,6 +626,18 @@ class ProjectRegistrationService:
             project_id=project.id,
             repository_id=primary.repository_id,
             association_id=primary.id,
+        )
+
+    def execution_eligibility(self, project_id: UUID) -> ProjectExecutionEligibility:
+        project = self._load_project(project_id)
+        try:
+            primary = self.require_primary_association(project.id)
+        except NoPrimaryRepositoryError:
+            primary = None
+        return ProjectExecutionEligibility(
+            lifecycle=project.lifecycle,
+            primary_repository_id=None if primary is None else primary.repository_id,
+            primary_association_id=None if primary is None else primary.id,
         )
 
     def _transition(

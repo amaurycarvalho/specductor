@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 def test_alembic_head_is_applied(session: Session) -> None:
     version = session.execute(text("select version_num from alembic_version")).scalar_one()
-    assert version == "0004_association_integrity"
+    assert version == "0006_execution_auth_policy"
 
 
 def test_expected_tables_exist(session: Session) -> None:
@@ -20,6 +20,14 @@ def test_expected_tables_exist(session: Session) -> None:
         "project_repository_associations",
         "audit_records",
         "configuration_profiles",
+        "execution_requests",
+        "execution_sessions",
+        "execution_events",
+        "approval_requests",
+        "outbox_messages",
+        "inbox_messages",
+        "execution_actor_permissions",
+        "execution_capability_policy",
         "alembic_version",
     } <= tables
 
