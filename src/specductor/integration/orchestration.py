@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import NoReturn, Protocol
 from uuid import UUID
 
 from specductor.domain.errors import UnsupportedRuntimeCapabilityError
@@ -127,9 +127,7 @@ class RuntimeCapabilityGate:
         self._runtime = evidence.runtime
         self._runtime_version = runtime_version
         self._enabled = (
-            evidence.verified_capabilities
-            if evidence.version == runtime_version
-            else frozenset()
+            evidence.verified_capabilities if evidence.version == runtime_version else frozenset()
         )
 
     @property
@@ -184,13 +182,34 @@ class TranslatedDispatch:
     tracing_id: UUID
 
 
+@dataclass(frozen=True, slots=True)
+class RuntimeAcceptance:
+    """A verified runtime acceptance returned by the orchestration adapter."""
+
+    runtime: str
+    runtime_version: str
+    execution_id: UUID
+    attempt: int
+    runtime_reference: str
+
+    def __post_init__(self) -> None:
+        if not self.runtime.strip() or not self.runtime_version.strip():
+            raise ValueError("runtime acceptance requires runtime and version")
+        if not isinstance(self.execution_id, UUID):
+            raise ValueError("runtime acceptance execution_id must be a UUID")
+        if self.attempt < 1:
+            raise ValueError("runtime acceptance attempt must be positive")
+        if not self.runtime_reference.strip():
+            raise ValueError("runtime acceptance requires a runtime reference")
+
+
 class OrchestrationPort(Protocol):
     """Platform-owned interface implemented by each orchestration runtime adapter."""
 
     def translate_dispatch(self, envelope: DispatchEnvelope) -> TranslatedDispatch:
         """Translate an authorized execution contract without dispatching it."""
 
-    def dispatch(self, envelope: DispatchEnvelope) -> None:
+    def dispatch(self, envelope: DispatchEnvelope) -> RuntimeAcceptance:
         """Dispatch through verified runtime transport, or fail closed."""
 
     def cancel(self, execution_id: UUID, attempt: int) -> None:
@@ -242,7 +261,7 @@ class HermesCandidateAdapter:
             tracing_id=envelope.tracing_id,
         )
 
-    def dispatch(self, envelope: DispatchEnvelope) -> None:
+    def dispatch(self, envelope: DispatchEnvelope) -> RuntimeAcceptance:
         """Fail closed unless runtime dispatch is homologated."""
         self._require_transport(DISPATCH_CAPABILITY)
 
@@ -266,7 +285,7 @@ class HermesCandidateAdapter:
         """Map a runtime event by name; unknown events remain diagnostic."""
         return map_runtime_event(event.name)
 
-    def _require_transport(self, capability: str) -> None:
+    def _require_transport(self, capability: str) -> NoReturn:
         self._gate.require(capability)
         raise NotImplementedError(
             "verified Hermes runtime transport is not implemented in the candidate adapter"

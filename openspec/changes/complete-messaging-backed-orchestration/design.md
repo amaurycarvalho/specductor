@@ -37,3 +37,11 @@ This change does not claim RabbitMQ integration. Its end-to-end tests use the re
 3. Implement event consumption through the Inbox with one commit.
 4. Refactor execution event handling to avoid independent commits in the consumer path.
 5. Add end-to-end tests against the real RabbitMQ dependency when available.
+
+## Implementation notes
+
+- `ExecutionCommandConsumer` validates the platform command, dispatch binding, and current authorization before invoking the orchestration adapter and persisting the verified runtime reference.
+- `ExecutionEventConsumer` validates execution identity, attempt, correlation, and the persisted runtime reference before applying an event.
+- `ConsumerUnitOfWork` exposes handler persistence operations without a commit method; `InboxProcessor` owns commit and acknowledges only after it succeeds.
+- `ExecutionService.apply_event` is the no-commit event path used by the consumer; the existing `report_event` wraps it with Inbox recording and commit.
+- `docs/misc/orchestration-messaging.md` records the application/transport/runtime responsibility split. RabbitMQ adapter, topology, and real-broker recovery evidence remain owned by `add-local-rabbitmq-messaging-infrastructure`.

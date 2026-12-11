@@ -221,9 +221,7 @@ CONSUMER = ServiceIdentity(
 def messaging_policy() -> AllowListMessagingPolicy:
     return AllowListMessagingPolicy(
         publishers={
-            PUBLISHER.service_id: frozenset(
-                {"execution.requested", "workspace.cleanup.requested"}
-            )
+            PUBLISHER.service_id: frozenset({"execution.requested", "workspace.cleanup.requested"})
         },
         consumers={
             CONSUMER.service_id: frozenset(
@@ -581,9 +579,7 @@ def test_inbox_consumer_is_idempotent_and_retries_before_commit(
     )
     broker.publish(message)
     calls: list[OperationEnvelope] = []
-    processor = InboxProcessor(
-        inbox, broker, security=messaging_policy(), consumer=CONSUMER
-    )
+    processor = InboxProcessor(inbox, broker, security=messaging_policy(), consumer=CONSUMER)
 
     processor.consume("specductor.execution.events", "test", calls.append)
     assert len(calls) == 1
@@ -734,7 +730,7 @@ def test_stale_event_is_diagnostic_and_does_not_revert_state(
 
     assert result.state is ExecutionState.PROVISIONING
     assert any(
-        event.diagnostic and event.sequence == 1
+        event.diagnostic and event.payload.get("sequence") == 1
         for event in executions.events_for_execution(execution.id)
     )
 
@@ -826,9 +822,7 @@ def test_messaging_security_policies_deny_unauthorized_producers_and_consumers(
     execution = service.request_execution(request_command(project.id))
     policy = AllowListMessagingPolicy({}, {})
 
-    report = OutboxPublisher(
-        outbox, broker, security=policy, publisher=PUBLISHER
-    ).publish_pending()
+    report = OutboxPublisher(outbox, broker, security=policy, publisher=PUBLISHER).publish_pending()
     assert report.dead_lettered
     assert outbox.list_all()[0].last_error == "producer is not authorized to publish"
 
@@ -869,9 +863,9 @@ def test_message_cannot_grant_an_approval(
         payload={"approval_id": str(approval.id), "decision": "granted"},
     )
     broker.publish(message)
-    InboxProcessor(
-        inbox, broker, security=messaging_policy(), consumer=CONSUMER
-    ).consume("specductor.execution.events", "test", lambda _: None)
+    InboxProcessor(inbox, broker, security=messaging_policy(), consumer=CONSUMER).consume(
+        "specductor.execution.events", "test", lambda _: None
+    )
 
     persisted = approvals.get(approval.id)
     assert persisted is not None

@@ -258,6 +258,35 @@ class ExecutionService:
         return execution
 
     def report_event(self, command: ReportExecutionEventCommand) -> Execution:
+        actor, execution, platform_event = self._prepare_event(command)
+        if self._inbox.contains(command.message_id, "execution-events"):
+            return execution
+
+        try:
+            updated = self._apply_prepared_event(command, actor, execution, platform_event)
+            recorded = self._inbox.record(
+                record=_inbox_record(command.message_id, "execution-events")
+            )
+            if not recorded:
+                self._executions.rollback()
+                return self._load(execution.id)
+            self._executions.commit()
+        except Exception:
+            self._executions.rollback()
+            raise
+        return updated
+
+    def apply_event(self, command: ReportExecutionEventCommand) -> Execution:
+        """Apply the event without recording Inbox or committing the transaction."""
+        actor, execution, platform_event = self._prepare_event(command, commit_denial=False)
+        return self._apply_prepared_event(command, actor, execution, platform_event)
+
+    def _prepare_event(
+        self,
+        command: ReportExecutionEventCommand,
+        *,
+        commit_denial: bool = True,
+    ) -> tuple[ActorContext, Execution, PlatformEventType | None]:
         actor = _require_actor(command.actor)
         execution = self._load(command.execution_id)
         if execution.attempt != command.attempt:
@@ -272,14 +301,20 @@ class ExecutionService:
             entity_id=execution.id,
             audit_action=EXECUTION_TRANSITION_ACTION,
             correlation_id=execution.contract.correlation_id,
+            commit_denial=commit_denial,
         )
-        if self._inbox.contains(command.message_id, "execution-events"):
-            return execution
-
         platform_event = self._resolve_platform_event(command.event_name)
         if platform_event is not None and command.sequence <= 0:
             raise MissingExecutionEventSequenceError(command.event_name)
+        return actor, execution, platform_event
 
+    def _apply_prepared_event(
+        self,
+        command: ReportExecutionEventCommand,
+        actor: ActorContext,
+        execution: Execution,
+        platform_event: PlatformEventType | None,
+    ) -> Execution:
         if platform_event is None:
             return self._record_diagnostic(execution, command, command.event_name)
 
@@ -292,38 +327,27 @@ class ExecutionService:
             now=_now(),
             failure_reason=_failure_reason(platform_event, command.payload),
         )
-        try:
-            recorded = self._inbox.record(
-                record=_inbox_record(command.message_id, "execution-events")
+        self._executions.save_execution(updated)
+        self._executions.add_event(
+            ExecutionEvent(
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_type=platform_event.value,
+                payload=dict(command.payload),
+                sequence=command.sequence,
             )
-            if not recorded:
-                self._executions.rollback()
-                return self._load(execution.id)
-            self._executions.save_execution(updated)
-            self._executions.add_event(
-                ExecutionEvent(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    event_type=platform_event.value,
-                    payload=dict(command.payload),
-                    sequence=command.sequence,
-                )
-            )
-            self._sync_session(updated)
-            self._audit_decision(
-                actor,
-                execution.id,
-                EXECUTION_TRANSITION_ACTION,
-                AuditOutcome.SUCCESS,
-                execution.contract.correlation_id,
-                from_state=execution.state.value,
-                to_state=updated.state.value,
-                attempt=updated.attempt,
-            )
-            self._executions.commit()
-        except Exception:
-            self._executions.rollback()
-            raise
+        )
+        self._sync_session(updated)
+        self._audit_decision(
+            actor,
+            execution.id,
+            EXECUTION_TRANSITION_ACTION,
+            AuditOutcome.SUCCESS,
+            execution.contract.correlation_id,
+            from_state=execution.state.value,
+            to_state=updated.state.value,
+            attempt=updated.attempt,
+        )
         return updated
 
     def resume_execution(self, execution_id: UUID) -> Execution:
@@ -564,27 +588,19 @@ class ExecutionService:
         command: ReportExecutionEventCommand,
         event_type: str,
     ) -> Execution:
-        try:
-            recorded = self._inbox.record(
-                record=_inbox_record(command.message_id, "execution-events")
+        payload = dict(command.payload)
+        if command.sequence > 0:
+            payload.setdefault("sequence", command.sequence)
+        self._executions.add_event(
+            ExecutionEvent(
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_type=event_type,
+                payload=payload,
+                diagnostic=True,
+                sequence=0,
             )
-            if not recorded:
-                self._executions.rollback()
-                return self._load(execution.id)
-            self._executions.add_event(
-                ExecutionEvent(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    event_type=event_type,
-                    payload=dict(command.payload),
-                    diagnostic=True,
-                    sequence=command.sequence,
-                )
-            )
-            self._executions.commit()
-        except Exception:
-            self._executions.rollback()
-            raise
+        )
         return execution
 
     def _authorize(
@@ -598,6 +614,7 @@ class ExecutionService:
         audit_action: str,
         correlation_id: UUID | None,
         requested_capabilities: frozenset[str] = frozenset(),
+        commit_denial: bool = True,
     ) -> ExecutionAuthorizationDecision:
         decision = self._authorizer.authorize(
             actor=actor,
@@ -618,6 +635,7 @@ class ExecutionService:
                 operation=operation,
                 target=target,
                 reason="missing or mismatched trusted decision",
+                commit=commit_denial,
             )
             raise ExecutionAuthorizationDeniedError(actor.actor_id, operation, target)
 
@@ -632,6 +650,7 @@ class ExecutionService:
                 target=target,
                 reason="capability denied",
                 capabilities=sorted(denied),
+                commit=commit_denial,
             )
             raise CapabilityDeniedError(denied)
         return decision
@@ -646,6 +665,7 @@ class ExecutionService:
         operation: ExecutionOperation,
         target: str,
         reason: str,
+        commit: bool = True,
         **metadata: object,
     ) -> None:
         try:
@@ -661,9 +681,11 @@ class ExecutionService:
                 reason=reason,
                 **metadata,
             )
-            self._executions.commit()
+            if commit:
+                self._executions.commit()
         except Exception:
-            self._executions.rollback()
+            if commit:
+                self._executions.rollback()
             raise
 
     def _dispatch_message(

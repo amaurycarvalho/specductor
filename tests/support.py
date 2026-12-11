@@ -12,7 +12,11 @@ from specductor.domain.authorization import (
 )
 from specductor.domain.execution import DispatchEnvelope, PlatformEventType, map_runtime_event
 from specductor.domain.ids import new_uuid7
-from specductor.integration.orchestration import RuntimeEvent, TranslatedDispatch
+from specductor.integration.orchestration import (
+    RuntimeAcceptance,
+    RuntimeEvent,
+    TranslatedDispatch,
+)
 
 ALLOWED_CAPABILITIES = frozenset({"repo.read"})
 
@@ -87,8 +91,15 @@ class RecordingOrchestrationAdapter:
             tracing_id=envelope.tracing_id,
         )
 
-    def dispatch(self, envelope: DispatchEnvelope) -> None:
+    def dispatch(self, envelope: DispatchEnvelope) -> RuntimeAcceptance:
         self.dispatched.append(envelope)
+        return RuntimeAcceptance(
+            runtime="recording",
+            runtime_version="test-only",
+            execution_id=envelope.execution_id,
+            attempt=envelope.attempt,
+            runtime_reference=f"recording://executions/{envelope.execution_id}/{envelope.attempt}",
+        )
 
     def cancel(self, execution_id: object, attempt: int) -> None:
         self.cancelled.append((execution_id, attempt))

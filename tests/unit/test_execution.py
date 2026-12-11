@@ -63,6 +63,19 @@ def test_dispatch_envelope_contains_only_authorized_capabilities() -> None:
     assert envelope.to_mapping()["authorized_capabilities"] == ["repo.read"]
 
 
+def test_dispatch_envelope_round_trips_and_rejects_missing_fields() -> None:
+    value = execution(ExecutionState.AUTHORIZED)
+    envelope = DispatchEnvelope.from_execution(value)
+
+    consumed = DispatchEnvelope.from_mapping(envelope.to_mapping())
+
+    assert consumed == envelope
+    mapping = envelope.to_mapping()
+    del mapping["attempt"]
+    with pytest.raises(InvalidExecutionError):
+        DispatchEnvelope.from_mapping(mapping)
+
+
 def test_state_machine_allows_only_declared_transitions() -> None:
     received = execution()
     authorized = received.transition_to(ExecutionState.AUTHORIZED)

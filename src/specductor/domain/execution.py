@@ -388,6 +388,60 @@ class DispatchEnvelope:
             "schema_version": self.schema_version,
         }
 
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, object]) -> DispatchEnvelope:
+        """Reconstruct and validate a received dispatch contract."""
+        return cls(
+            execution_id=_required_uuid(data, "execution_id"),
+            project_id=_required_uuid(data, "project_id"),
+            repository_id=_required_uuid(data, "repository_id"),
+            association_id=_required_uuid(data, "association_id"),
+            workspace_reference=_required_text(data, "workspace_reference"),
+            requested_operation=_required_text(data, "requested_operation"),
+            objective=_required_text(data, "objective"),
+            specification_reference=_required_text(data, "specification_reference"),
+            authorized_capabilities=frozenset(_required_text_list(data, "authorized_capabilities")),
+            timeout_seconds=_required_positive_int(data, "timeout_seconds"),
+            approval_requirements=frozenset(_required_text_list(data, "approval_requirements")),
+            correlation_id=_required_uuid(data, "correlation_id"),
+            tracing_id=_required_uuid(data, "tracing_id"),
+            attempt=_required_positive_int(data, "attempt"),
+            schema_version=_required_positive_int(data, "schema_version"),
+        )
+
+
+def _required_text(data: Mapping[str, object], name: str) -> str:
+    value = data.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidExecutionError(f"{name} must be a non-empty string")
+    return value
+
+
+def _required_uuid(data: Mapping[str, object], name: str) -> UUID:
+    value = data.get(name)
+    if not isinstance(value, str):
+        raise InvalidExecutionError(f"{name} must be a UUID string")
+    try:
+        return UUID(value)
+    except ValueError as error:
+        raise InvalidExecutionError(f"{name} must be a UUID string") from error
+
+
+def _required_positive_int(data: Mapping[str, object], name: str) -> int:
+    value = data.get(name)
+    if not isinstance(value, int) or value < 1:
+        raise InvalidExecutionError(f"{name} must be a positive integer")
+    return value
+
+
+def _required_text_list(data: Mapping[str, object], name: str) -> tuple[str, ...]:
+    value = data.get(name)
+    if not isinstance(value, (list, tuple)):
+        raise InvalidExecutionError(f"{name} must be a list of strings")
+    if not all(isinstance(item, str) and item.strip() for item in value):
+        raise InvalidExecutionError(f"{name} must be a list of non-empty strings")
+    return tuple(value)
+
 
 class ApprovalStatus(StrEnum):
     """The governance state of an approval request."""

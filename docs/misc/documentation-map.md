@@ -37,6 +37,7 @@ Normative behavior lives in OpenSpec specifications; this map only routes docume
 | Actor identity contract | `docs/misc/actor-identity.md` | Actor context fields, identification-versus-authorization boundary, and propagation across asynchronous operations | Authentication providers, sessions, or authorization policy evaluation |
 | Hermes runtime homologation | `docs/misc/hermes-homologation.md` | Pinned orchestration-runtime version and per-capability verification evidence | Runtime protocol implementation, execution state, or broker configuration |
 | RabbitMQ messaging validation | `docs/misc/rabbitmq-validation.md` | Local broker provenance, topology, retry/dead-letter behavior, test commands, and real-broker evidence | Application messaging contracts, execution state, or authorization policy |
+| Messaging-backed orchestration | `docs/misc/orchestration-messaging.md` | Application command/event wiring, transaction boundaries, runtime-reference persistence, and the application/transport/runtime responsibility split | Broker topology or real-broker evidence, execution state ownership, or authorization policy |
 
 ## Ownership rules
 
