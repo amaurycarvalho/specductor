@@ -28,4 +28,4 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the local deployment profile, including RabbitMQ as a separate broker service. It depends on `add-restricted-execution-provisioning` and `add-control-plane-orchestration` for the provisioning and messaging contracts, and consumes the versioning policy in `docs/misc/versioning-policy.md` and the retention guidance in `docs/misc/data-retention-and-recovery.md`.
+This change adds a capability specification, design, and implementation tasks for the local deployment profile, including RabbitMQ as a separate broker service. It depends on `add-local-rabbitmq-messaging-infrastructure` for the real local broker service, adapter, and broker validation; on `add-restricted-execution-provisioning` and `add-control-plane-orchestration` for the provisioning and messaging contracts; and on the corrected orchestration authorization, concurrency, and messaging changes for the final component behavior. It consumes the versioning policy in `docs/misc/versioning-policy.md` and the retention guidance in `docs/misc/data-retention-and-recovery.md`.

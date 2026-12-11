@@ -330,3 +330,24 @@ Runtime events are mapped into transitions of this model. Approval and clarifica
 7. Implement session recovery, idempotency, and reconciliation, including Outbox backlog and dead-letter visibility.
 8. Homologate the pinned Hermes version, then integrate the first orchestrator adapter behind the platform-owned interface, translating between the messaging contract and the Hermes protocol.
 9. No data migration is required because no executions exist yet.
+
+## Architectural Review Reconciliation
+
+The 2026-12-11 Final Architectural Review returned **BLOCK**. This design's Non-Goals said not to implement messaging integration, RabbitMQ configuration, Outbox/Inbox workers, or database tables, while the task list required them. That contradiction is resolved by segregating ownership: application-level messaging completion, real RabbitMQ infrastructure, and Hermes runtime homologation are now tracked by focused changes. The baseline implementation remains subject to those changes and is not approved for archive until the blocking findings are implemented and reviewed.
+
+The review finding IDs and their focused changes are recorded in `proposal.md` and `tasks.md`.
+
+## Archive Sequencing Procedure
+
+Repository policy requires `openspec/specs/` to contain only behavior already merged into `main`. With the installed OpenSpec `2.3.0`, `openspec archive` both updates main specs and moves the change; it must therefore run on an updated `main`, not on an unmerged feature branch.
+
+The required procedure is:
+
+1. Implement and review the orchestration baseline and every required correction on their feature branches; keep all behavior in change deltas.
+2. Squash-merge the implementation pull requests into `main`.
+3. From updated `main`, archive `add-control-plane-orchestration` so its ADDED deltas create the baseline `execution-lifecycle` and `messaging-infrastructure` specifications.
+4. Run `openspec validate --specs` and commit the archive move plus synchronized specs through the repository's post-merge workflow.
+5. Archive the focused follow-up changes in dependency order, each after its implementation is merged and after its MODIFIED target specs exist. Run `openspec validate --specs` after every archive.
+6. Never archive a focused change before the orchestration baseline archive when its delta uses MODIFIED or RENAMED operations against a capability that baseline introduces.
+
+This ordering preserves every delta and avoids the strict-validation informational warning that MODIFIED deltas currently target not-yet-existing main specs.
