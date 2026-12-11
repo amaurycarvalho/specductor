@@ -7,9 +7,9 @@
 - [ ] 1.3 Verify PostgreSQL is the only persistence backend and that ordered migrations run from an empty database.
 - [ ] 1.4 Author the deployment-bundle configuration template and compatibility metadata (platform version, bundle version, schema versions, configuration schema version); verify the metadata matches the release record.
 - [ ] 1.5 Implement external configuration and secret-reference loading; verify no secret value or environment-specific path is required in image or bundle.
-- [ ] 1.6 Add RabbitMQ as a separate service using an official version-pinned image, a dedicated broker data volume, a health check, ordered startup, and a restart policy; verify durable queues survive a broker restart and the platform image does not embed the broker.
-- [ ] 1.7 Restrict RabbitMQ messaging and management interfaces to the internal network and externalize scoped, least-privilege credentials per component; verify the broker is not publicly reachable by default.
-- [ ] 1.8 Record the required RabbitMQ version in compatibility metadata; verify it matches the release record.
+- [ ] 1.6 Add RabbitMQ as a separate service using a pinned image reference and digest recorded in compatibility metadata, dedicated broker data volume, health check, ordered startup, and restart policy; verify durable queues survive a broker restart and the platform image does not embed the broker.
+- [ ] 1.7 Connect RabbitMQ to the internal network for service-to-service communication, publish AMQP and management host access only on loopback, and externalize scoped least-privilege credentials per component; verify no RabbitMQ interface is exposed on a non-loopback or public host address.
+- [ ] 1.8 Record the required RabbitMQ version in compatibility metadata and verify it matches the release record and does not create a second image digest.
 
 ## 2. Operations
 

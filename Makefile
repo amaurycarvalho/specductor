@@ -1,5 +1,8 @@
 UV ?= uv
 COMPOSE ?= docker-compose
+RABBITMQ_TEST_MARKER ?= rabbitmq
+HERMES_TEST_MARKER ?= hermes
+COMPOSE_DEFAULT_SERVICES ?= postgres rabbitmq
 # Optional service filter for targeted compose commands, e.g. make compose-logs s=control-plane
 S ?=
 # Command for compose-exec, e.g. make compose-exec s=control-plane c="alembic upgrade head"
@@ -10,7 +13,9 @@ C ?=
 .PHONY: help lint test build quality-gate migrate revision downgrade migration-check \
 	compose-pull compose-build compose-up compose-down compose-reset compose-ps \
 	compose-logs compose-config compose-restart compose-shell compose-exec db-shell \
-	compose-migrate dev-up
+	compose-migrate dev-up messaging-up messaging-down messaging-ps rabbitmq-init \
+	rabbitmq-logs rabbitmq-test rabbitmq-test-skip rabbitmq-volume-test \
+	hermes-up hermes-down hermes-ps hermes-logs hermes-ready hermes-test hermes-test-skip
 
 help:
 	@echo "Available targets:"
@@ -36,6 +41,21 @@ help:
 	@echo "  make db-shell         Open psql in the postgres service"
 	@echo "  make compose-migrate  Run migrations in a one-off control-plane container"
 	@echo "  make dev-up           Pull images and start the full stack"
+	@echo "  make messaging-up     Start PostgreSQL and RabbitMQ and initialize broker users"
+	@echo "  make messaging-down   Stop PostgreSQL and RabbitMQ, keeping volumes"
+	@echo "  make messaging-ps     Show PostgreSQL and RabbitMQ status"
+	@echo "  make rabbitmq-init    Create/update the least-privilege broker application user"
+	@echo "  make rabbitmq-logs    Follow RabbitMQ logs"
+	@echo "  make rabbitmq-test    Run the real RabbitMQ integration group (fails if unavailable)"
+	@echo "  make rabbitmq-test-skip Run RabbitMQ tests, skipping when the broker is absent"
+	@echo "  make rabbitmq-volume-test Verify fresh-volume startup, permissions, health, and restart"
+	@echo "  make hermes-up        Start the optional Hermes homologation profile (requires external env)"
+	@echo "  make hermes-down      Stop Hermes, keeping its data volume"
+	@echo "  make hermes-ps        Show Hermes service status"
+	@echo "  make hermes-logs      Follow Hermes logs"
+	@echo "  make hermes-ready     Check Hermes health, detailed readiness, and capabilities"
+	@echo "  make hermes-test      Run the actual-runtime Hermes homologation group (fails if unconfigured)"
+	@echo "  make hermes-test-skip Run Hermes tests, skipping when the runtime is absent"
 
 lint:
 	$(UV) run ruff format --check src tests migrations
@@ -65,13 +85,13 @@ migration-check:
 	$(UV) run alembic check
 
 compose-pull:
-	$(COMPOSE) pull $(S)
+	$(COMPOSE) pull $(if $(S),$(S),$(COMPOSE_DEFAULT_SERVICES))
 
 compose-build:
 	$(COMPOSE) build $(S)
 
 compose-up:
-	$(COMPOSE) up -d --wait $(S)
+	$(COMPOSE) up -d --wait $(if $(S),$(S),$(COMPOSE_DEFAULT_SERVICES))
 
 compose-down:
 	$(COMPOSE) down
@@ -107,3 +127,78 @@ compose-migrate:
 	$(COMPOSE) run --rm control-plane alembic upgrade head
 
 dev-up: compose-pull compose-up
+
+messaging-up:
+	$(COMPOSE) rm -sf rabbitmq
+	$(COMPOSE) up -d postgres rabbitmq
+	@i=0; until $(COMPOSE) exec -T --user rabbitmq rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; do \
+		i=$$((i + 1)); \
+		if [ $$i -ge 30 ]; then echo "RabbitMQ did not become healthy"; exit 1; fi; \
+		sleep 1; \
+	done
+	$(MAKE) rabbitmq-init
+
+messaging-down:
+	$(COMPOSE) stop postgres rabbitmq
+
+messaging-ps:
+	$(COMPOSE) ps postgres rabbitmq
+
+rabbitmq-init:
+	$(COMPOSE) exec -T --user rabbitmq rabbitmq sh /etc/specductor/init-users.sh
+
+rabbitmq-logs:
+	$(COMPOSE) logs -f --tail=200 rabbitmq
+
+rabbitmq-test:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		RABBITMQ_REQUIRE=1 $(UV) run pytest -m $(RABBITMQ_TEST_MARKER)
+
+rabbitmq-test-skip:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		$(UV) run pytest -m $(RABBITMQ_TEST_MARKER)
+
+rabbitmq-volume-test:
+	./scripts/verify-rabbitmq-volume.sh
+
+hermes-up:
+	@set -aeu; if [ -f .env ]; then . ./.env; fi; set +u; \
+		export API_SERVER_KEY="$${API_SERVER_KEY:-$${TEST_HERMES_API_KEY:-}}"; \
+		./scripts/hermes-require-env.sh; \
+		$(COMPOSE) --profile hermes rm -sf hermes >/dev/null 2>&1 || true; \
+		$(COMPOSE) --profile hermes up -d hermes; \
+		ready_err=$$(mktemp); \
+		i=0; until ./scripts/check-hermes-readiness.sh 2>"$$ready_err"; do \
+			i=$$((i + 1)); \
+			if [ $$i -ge 60 ]; then cat "$$ready_err"; rm -f "$$ready_err"; echo "Hermes did not become ready"; exit 1; fi; \
+			sleep 2; \
+		done; \
+		rm -f "$$ready_err"
+
+hermes-down:
+	$(COMPOSE) --profile hermes stop hermes
+	$(COMPOSE) --profile hermes rm -f hermes
+
+hermes-ps:
+	$(COMPOSE) --profile hermes ps hermes
+
+hermes-logs:
+	$(COMPOSE) --profile hermes logs -f --tail=200 hermes
+
+hermes-ready:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		ready_err=$$(mktemp); \
+		i=0; until ./scripts/check-hermes-readiness.sh 2>"$$ready_err"; do \
+			i=$$((i + 1)); \
+			if [ $$i -ge 30 ]; then cat "$$ready_err"; rm -f "$$ready_err"; echo "Hermes did not become ready"; exit 1; fi; \
+			sleep 2; \
+		done; \
+		rm -f "$$ready_err"
+
+hermes-test:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		./scripts/run-hermes-homologation.sh
+
+hermes-test-skip:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		uv run pytest -m $(HERMES_TEST_MARKER)

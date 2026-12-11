@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -144,6 +145,10 @@ class ProjectRepositoryAssociationModel(Base):
             "OR (status = 'closed' AND ended_at IS NOT NULL)",
             name="ck_project_repository_associations_ended",
         ),
+        CheckConstraint(
+            "ended_at IS NULL OR ended_at >= began_at",
+            name="ck_project_repository_associations_interval",
+        ),
         Index(
             "uq_associations_active_repository",
             "repository_id",
@@ -157,6 +162,12 @@ class ProjectRepositoryAssociationModel(Base):
             postgresql_where=text("status = 'active' AND is_primary"),
         ),
         Index("ix_associations_project", "project_id"),
+        UniqueConstraint(
+            "id",
+            "project_id",
+            "repository_id",
+            name="uq_project_repository_associations_binding",
+        ),
     )
 
 
@@ -213,6 +224,277 @@ class AuditRecordModel(Base):
             name="ck_audit_records_actor_type",
         ),
     )
+
+
+class ExecutionRequestModel(Base):
+    """Persisted Control Plane execution request and contract binding."""
+
+    __tablename__ = "execution_requests"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False
+    )
+    repository_id: Mapped[UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="RESTRICT"), nullable=False
+    )
+    association_id: Mapped[UUID] = mapped_column(
+        ForeignKey("project_repository_associations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    workspace_reference: Mapped[str] = mapped_column(String(300), nullable=False)
+    specification_reference: Mapped[str] = mapped_column(String(300), nullable=False)
+    objective: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_operation: Mapped[str] = mapped_column(String(200), nullable=False)
+    authorized_capabilities: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    approval_requirements: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    expected_response_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("300")
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    contract_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    correlation_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    tracing_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    recovery_policy: Mapped[str] = mapped_column(String(50), nullable=False)
+    status_channel: Mapped[str] = mapped_column(String(100), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    actor_source: Mapped[str] = mapped_column(String(200), nullable=False)
+    authorization_context: Mapped[str] = mapped_column(String(300), nullable=False)
+    evidence_json: Mapped[list[dict[str, object]]] = mapped_column(
+        "evidence", JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancellation_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancellation_observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("attempt >= 1", name="ck_execution_requests_attempt"),
+        CheckConstraint(
+            "status IN ('received', 'authorized', 'provisioning', 'running', "
+            "'succeeded', 'failed', 'cancelled', 'interrupted')",
+            name="ck_execution_requests_status",
+        ),
+        Index("ix_execution_requests_project", "project_id"),
+        Index("ix_execution_requests_status", "status"),
+        ForeignKeyConstraint(
+            ["association_id", "project_id", "repository_id"],
+            [
+                "project_repository_associations.id",
+                "project_repository_associations.project_id",
+                "project_repository_associations.repository_id",
+            ],
+            name="fk_execution_requests_binding",
+        ),
+    )
+
+
+class ExecutionSessionModel(Base):
+    """Persisted runtime session for an execution attempt."""
+
+    __tablename__ = "execution_sessions"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    execution_id: Mapped[UUID] = mapped_column(
+        ForeignKey("execution_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    runtime_reference: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    expected_response_by: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("execution_id", "attempt", name="uq_execution_sessions_attempt"),
+        CheckConstraint("attempt >= 1", name="ck_execution_sessions_attempt"),
+        CheckConstraint(
+            "status IN ('received', 'authorized', 'provisioning', 'running', "
+            "'succeeded', 'failed', 'cancelled', 'interrupted')",
+            name="ck_execution_sessions_status",
+        ),
+    )
+
+
+class ExecutionEventModel(Base):
+    """Persisted platform event or diagnostic runtime event for an execution."""
+
+    __tablename__ = "execution_events"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    execution_id: Mapped[UUID] = mapped_column(
+        ForeignKey("execution_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    diagnostic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    payload_json: Mapped[dict[str, object]] = mapped_column(
+        "payload", JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("attempt >= 1", name="ck_execution_events_attempt"),
+        CheckConstraint("sequence >= 0", name="ck_execution_events_sequence"),
+        Index("ix_execution_events_execution", "execution_id", "attempt", "sequence"),
+        Index(
+            "uq_execution_events_sequence",
+            "execution_id",
+            "attempt",
+            "sequence",
+            unique=True,
+            postgresql_where=text("sequence > 0"),
+        ),
+    )
+
+
+class ApprovalRequestModel(Base):
+    """Persisted governance approval or clarification request."""
+
+    __tablename__ = "approval_requests"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    execution_id: Mapped[UUID] = mapped_column(
+        ForeignKey("execution_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    operation: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    self_approval_claimed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    requested_by_actor_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_by_actor_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    requested_by_actor_source: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_by_authorization_context: Mapped[str] = mapped_column(String(300), nullable=False)
+    decided_by_actor_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decided_by_actor_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_by_actor_source: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decided_by_authorization_context: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("attempt >= 1", name="ck_approval_requests_attempt"),
+        CheckConstraint(
+            "status IN ('pending', 'granted', 'rejected')",
+            name="ck_approval_requests_status",
+        ),
+        Index("ix_approval_requests_execution", "execution_id"),
+    )
+
+
+class ExecutionActorPermissionModel(Base):
+    """A persisted project-scoped execution authorization permission."""
+
+    __tablename__ = "execution_actor_permissions"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    operation: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "actor_id",
+            "project_id",
+            "operation",
+            name="uq_execution_actor_permissions_operation",
+        ),
+        Index("ix_execution_actor_permissions_project", "project_id"),
+    )
+
+
+class ExecutionCapabilityPolicyModel(Base):
+    """A persisted project-scoped capability policy rule."""
+
+    __tablename__ = "execution_capability_policy"
+
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    operation: Mapped[str] = mapped_column(String(100), primary_key=True)
+    capability: Mapped[str] = mapped_column(String(200), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OutboxMessageModel(Base):
+    """A durable Transactional Outbox publication obligation."""
+
+    __tablename__ = "outbox_messages"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    message_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'event'"))
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    producer: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload_json: Mapped[dict[str, object]] = mapped_column("payload", JSONB, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    correlation_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    causation_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    execution_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    project_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    repository_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    actor_json: Mapped[dict[str, object] | None] = mapped_column(
+        "actor_context", JSONB, nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("attempts >= 0", name="ck_outbox_messages_attempts"),
+        CheckConstraint(
+            "status IN ('pending', 'published', 'failed', 'dead_lettered')",
+            name="ck_outbox_messages_status",
+        ),
+        CheckConstraint(
+            "kind IN ('command', 'event', 'response')",
+            name="ck_outbox_messages_kind",
+        ),
+        Index("ix_outbox_messages_status", "status", "next_attempt_at"),
+        Index("ix_outbox_messages_execution", "execution_id"),
+    )
+
+
+class InboxMessageModel(Base):
+    """A processed message identifier for idempotent consumption."""
+
+    __tablename__ = "inbox_messages"
+
+    message_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    consumer: Mapped[str] = mapped_column(String(100), primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ConfigurationProfileModel(Base):

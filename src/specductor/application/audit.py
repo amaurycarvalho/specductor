@@ -21,7 +21,6 @@ from specductor.domain.audit import (
     AuditOutcome,
     AuditPhase,
     AuditQuery,
-    redact_metadata,
 )
 from specductor.domain.errors import (
     AuditAccessDeniedError,
@@ -29,6 +28,7 @@ from specductor.domain.errors import (
     DuplicateAuditEventError,
 )
 from specductor.domain.ids import new_uuid7
+from specductor.domain.redaction import redact_metadata
 
 AUDIT_SYSTEM_ACTOR = ActorContext(
     actor_id="audit-trail",

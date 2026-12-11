@@ -6,6 +6,8 @@ The foundation selects Docker Compose as the initial deployment profile: a Contr
 
 This change is the primary owner of local deployment topology, service boundaries, persistence, volumes, configuration, operations, and future deployment portability. It consumes the Control Plane–orchestration and messaging contracts from `add-control-plane-orchestration` and the provisioning boundary from `add-restricted-execution-provisioning`.
 
+The `local-deployment` capability remains a proposed capability delta until this change is approved and integrated. It must not be copied into canonical specifications or treated as an integrated platform contract beforehand.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -13,7 +15,7 @@ This change is the primary owner of local deployment topology, service boundarie
 - Provide a runnable Compose profile and deployment bundle for a supported release.
 - Preserve the separation between Control Plane, orchestration runtime, provisioning, execution containers, and the message broker.
 - Use PostgreSQL as the official persistence backend from the beginning.
-- Run RabbitMQ as a separate, version-pinned broker service with durable state, internal-only networking, and least-privilege credentials.
+- Run RabbitMQ as a separate broker service using a pinned image and digest, durable state, internal network connectivity, loopback-only host exposure, and least-privilege credentials.
 - Keep configuration and secrets external.
 - Expose health and observability without secrets.
 - Document backup, restore, upgrade, and rollback.
@@ -27,7 +29,9 @@ This change is the primary owner of local deployment topology, service boundarie
 - Define release publication and CI, which belong to the release-distribution change.
 - Bundle client-project configuration.
 - Configure RabbitMQ clustering, quorum queues, federation, or multi-region messaging for the MVP.
-- Expose RabbitMQ messaging or management ports publicly by default.
+- Expose RabbitMQ messaging or management ports on non-loopback or public interfaces by default.
+- Remove or weaken the loopback-only host access required for local diagnostics and integration tests.
+- Define platform-wide host privilege, runtime-profile, messaging, or exception-governance policy; this change defines local deployment topology and operations only.
 
 ## Decisions
 
@@ -69,7 +73,7 @@ The Docker Compose profile is the first deployment profile, not a separate produ
 
 ### 10. RabbitMQ is a separate, pinned broker service
 
-RabbitMQ runs as an independent container using an official, version-pinned image. It is not embedded in the SpecDuctor platform image and it is not a custom image unless a concrete requirement justifies one. The broker version is recorded in release compatibility metadata and documented against the platform release.
+RabbitMQ runs as an independent container using a pinned image reference and digest recorded in deployment compatibility metadata. It is not embedded in the SpecDuctor platform image and it is not a custom image unless a concrete requirement justifies one. The broker version is recorded in release compatibility metadata and documented against the platform release.
 
 ### 11. Broker state, health, and lifecycle are explicit
 
@@ -77,7 +81,7 @@ The broker uses a named persistent data volume so exchanges, queues, bindings, a
 
 ### 12. Broker exposure and credentials are restricted
 
-Messaging and management interfaces stay on the internal platform network and are not published to the host or public network by default. Management access is limited to appropriate administrative use. Credentials are externalized through configuration and secret references rather than baked into images or the bundle, and each component uses scoped, least-privilege RabbitMQ credentials rather than a single unrestricted account.
+RabbitMQ connects to the internal platform network for service-to-service communication. The AMQP and management host access for local diagnostics and integration tests is published only on loopback; those interfaces are never published on non-loopback or public host addresses. Management access is limited to appropriate administrative use. Credentials are externalized through configuration and secret references rather than baked into images or the bundle, and each component uses scoped, least-privilege RabbitMQ credentials rather than a single unrestricted account.
 
 ## Deployment topology
 
@@ -86,7 +90,7 @@ Messaging and management interfaces stay on the internal platform network and ar
 - **provisioner**: restricted provisioning boundary; the only component that creates and manages execution containers; mounts only project-scoped volumes.
 - **execution containers**: ephemeral, provisioner-managed workloads; not part of the long-running Compose service set.
 - **postgres**: persistent platform state and audit.
-- **rabbitmq**: the initial asynchronous message broker; durable queues and persistent messages in a dedicated volume; internal-only messaging and management interfaces; health-checked and restart-managed.
+- **rabbitmq**: the initial asynchronous message broker; durable queues and persistent messages in a dedicated volume; internal network connectivity with AMQP and management host access published only on loopback; health-checked and restart-managed.
 - **volumes**: `platform-data`, `retained-evidence`, and `broker-data` persistent; `workspaces` disposable.
 - **networks**: a control network, an internal messaging network, and project-scoped execution network. The broker is reachable only from the platform components that need it.
 
@@ -125,13 +129,13 @@ Messaging and management interfaces stay on the internal platform network and ar
 - [Orchestration runtime gains container control] → Keep it out of the Docker socket and route all provisioning through the restricted provisioner.
 - [Local topology diverges from remote] → Keep component contracts stable and isolate environment-specific concerns.
 - [Broker becomes a hidden single point of failure] → Persist authoritative state in PostgreSQL, persist broker state in a dedicated volume, and have consumers tolerate broker unavailability.
-- [Broker exposure or shared credentials] → Keep interfaces internal, externalize credentials, and scope broker permissions per component.
+- [Broker exposure or shared credentials] → Keep service traffic on the internal network, publish host access only on loopback, externalize credentials, and scope broker permissions per component.
 - [Broker data treated as authority] → Recover execution state from PostgreSQL and use broker persistence only for message delivery.
 
 ## Migration Plan
 
 1. Author the Compose profile, bundle template, and compatibility metadata.
-2. Add the pinned RabbitMQ service with its persistent volume, health check, restart policy, internal networking, and externalized scoped credentials.
+2. Add the RabbitMQ service using a pinned image/digest, persistent volume, health check, restart policy, internal network connectivity, loopback-only host access, and externalized scoped credentials.
 3. Implement health checks and external configuration loading, including broker dependency handling.
 4. Validate a start from the bundle in a clean environment, including starting with the broker temporarily unavailable and recovering the Outbox backlog when it returns.
 5. Validate the backup/restore and upgrade/rollback procedures, including broker data lifecycle.

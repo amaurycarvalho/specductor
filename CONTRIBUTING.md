@@ -111,11 +111,15 @@ The repository provides a `Makefile` with the standard development commands. Run
 
 Run `make quality-gate` before opening a pull request. Integration tests use PostgreSQL: when `TEST_DATABASE_URL` is set they connect to that server, otherwise a bundled test server is started automatically.
 
-Database targets read `DATABASE_URL` (see `.env.example`) and should run against a local or disposable database. `make migration-check` upgrades to head and then compares the live schema with the SQLAlchemy metadata, so it needs an empty or already-migrated database. Integration tests already apply migrations to a clean PostgreSQL database, so schema changes stay verified in the normal gate.
+Database targets read `DATABASE_URL` from the shell (see `.env.example`) and should run against a local or disposable database. Export it before running host migration targets; the Makefile does not load `.env` for them. `make migration-check` upgrades to head and then compares the live schema with the SQLAlchemy metadata, so it needs an empty or already-migrated database. Integration tests already apply migrations to a clean PostgreSQL database, so schema changes stay verified in the normal gate.
 
 #### Docker Compose targets
 
-The full Compose profile is owned by `add-local-compose-deployment` and will run `control-plane`, `orchestrator`, `provisioner`, `postgres`, and `rabbitmq`; until that change lands, the repository Compose file defines only `postgres`. These targets wrap `docker compose`; commands marked with `s=<service>` accept an optional service filter.
+The repository Compose file currently defines `postgres` and `rabbitmq`, plus the optional `hermes` profile. The full application stack (`control-plane`, `orchestrator`, and `provisioner`) remains owned by `add-local-compose-deployment`. These targets wrap `docker compose`; commands marked with `s=<service>` accept an optional service filter.
+
+These targets use the Docker daemon selected by the current user's Docker CLI and daemon configuration. They do not call `sudo`, do not require `docker` group membership, and do not hard-code a socket path. On Linux, prefer Docker Rootless; with Docker Compose v1.29.2, export `DOCKER_HOST` because Compose v1 does not reliably follow Docker CLI contexts. Docker Compose v1.29.2 also does not support `up --wait`; use `make messaging-up` and `make hermes-up` for those services.
+
+For rootless, rootful, and Docker Desktop prerequisites plus step-by-step configuration and verification of PostgreSQL, RabbitMQ, and Hermes, see [Local Container Services Setup](docs/misc/local-container-services.md).
 
 | Target | Runs | Purpose |
 | --- | --- | --- |

@@ -119,6 +119,18 @@ def test_event_redacts_sensitive_metadata() -> None:
     assert items[0]["client_secret"] == REDACTED
 
 
+def test_event_redacts_sensitive_values_not_only_keys() -> None:
+    record = event(
+        metadata={
+            "note": "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "keep": "visible",
+        }
+    )
+
+    assert record.metadata["note"] == REDACTED
+    assert record.metadata["keep"] == "visible"
+
+
 def test_record_is_idempotent_for_a_retried_operation() -> None:
     store = FakeAuditStore()
     service = AuditService(store)

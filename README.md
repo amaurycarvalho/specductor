@@ -14,13 +14,14 @@ The platform is at its foundation stage. Runnable release assets will be publish
 - [Specifications](openspec/specs/)
 - [Architecture Decision Records](docs/adrs/)
 - [Requests for Comments](docs/rfcs/)
+- [Local Container Services Setup](docs/misc/local-container-services.md)
 
 ## User
 
 If you want to download, install, use, or contribute to SpecDuctor without developing the platform:
 
 1. Download a published release together with its matching deployment bundle.
-2. Install a Linux container runtime with Docker Compose support; Windows and macOS users can use a compatible Linux-container runtime.
+2. Install a Linux container runtime with Docker Compose support: Docker Rootless or Docker Engine on Linux, or Docker Desktop on Windows and macOS. The local service assets do not require host root, `sudo`, `docker` group membership, or privileged containers, and they do not mount the Docker socket or use host-specific UID/GID values.
 3. Configure the deployment through external configuration; do not edit release images or bundles to add secrets, client-project settings, or machine-specific paths.
 4. Start the documented Docker Compose profile and follow the operational and compatibility guidance shipped with the release.
 

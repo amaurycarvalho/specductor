@@ -16,6 +16,7 @@ This document defines retention classes and backup/recovery objectives for SpecD
 | Audit records | Authorization decisions, lifecycle transitions, approval outcomes, execution identity, security evidence references | Yes | Required with platform state | Retained at least as long as the project record; never restored from temporary data | RPO ≤ 24h, RTO ≤ 8h |
 | Retained logs | Execution and platform logs selected for evidence | Yes, when referenced by audit or an execution record | Included with retained evidence | Per project policy; default 90 days | Restore with the execution record reference; RTO ≤ 8h |
 | Retained artifacts | Build outputs, reports, and evidence referenced by an execution record | Yes, when referenced | Included with retained evidence | Per project policy; default 30 days after session end | Restore with the execution record reference |
+| Inbox replay-protection records | Processed message identities used to suppress duplicate business effects | No; delivery-protection state only | Not required independently; rebuilt only from surviving delivery behavior | Default 30 days, never shorter than 24 hours; cleanup removes records only after the configured window | Not restored as authoritative evidence; execution and audit records remain authoritative |
 | Temporary execution data | Workspaces, worktrees, transient containers, caches, scratch files, non-retained logs | No | Not backed up | Deleted when the session ends or is abandoned | Not restored; recreated on demand |
 
 Authoritative data is platform state, audit records, and any log or artifact referenced by an execution or audit record. Disposable data is everything else in the temporary class. A backup is valid only if it restores authoritative data; restoring disposable data is never required.
@@ -30,6 +31,7 @@ Authoritative data is platform state, audit records, and any log or artifact ref
 ## Cleanup expectations
 
 - On normal completion, failure, cancellation, or interruption, the platform removes temporary workspaces, worktrees, caches, and non-retained logs for that session.
+- Inbox cleanup removes only replay-protection records older than the configured retention window. It never removes execution, approval, audit, Outbox, or evidence records.
 - Interrupted executions preserve their audit and execution record references so an authorized operator can decide to recover, clean up, or retry.
 - Cleanup is idempotent and audited; an incomplete cleanup is recorded as a recoverable incident.
 

@@ -59,6 +59,23 @@ class InvalidAssociationError(DomainError):
     """Raised when a project-repository association violates an invariant."""
 
 
+class AssociationConflictError(DomainError):
+    """Raised when an association write loses a database uniqueness race."""
+
+    def __init__(self, constraint: object) -> None:
+        super().__init__(
+            f"Association conflicts with an active-association constraint: {constraint!r}"
+        )
+        self.constraint = constraint
+
+
+class ClosedAssociationImmutableError(DomainError):
+    """Raised when a closed association is mutated in place."""
+
+    def __init__(self) -> None:
+        super().__init__("A closed project-repository association is immutable")
+
+
 class AssociationNotFoundError(DomainError):
     """Raised when a requested association does not exist."""
 
@@ -82,6 +99,22 @@ class ProjectRemovedError(DomainError):
     def __init__(self, project_id: object) -> None:
         super().__init__(f"Project is removed and terminal: {project_id!r}")
         self.project_id = project_id
+
+
+class ArchivedProjectReadOnlyError(DomainError):
+    """Raised when content or configuration of an archived project is mutated."""
+
+    def __init__(self, project_id: object) -> None:
+        super().__init__(f"Project is archived and read-only: {project_id!r}")
+        self.project_id = project_id
+
+
+class PrivilegedProjectLookupDeniedError(DomainError):
+    """Raised when a privileged project lookup lacks a trusted authorization decision."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Privileged project lookup denied for actor: {actor_id!r}")
+        self.actor_id = actor_id
 
 
 class ProjectHasActiveExecutionsError(DomainError):
@@ -118,6 +151,171 @@ class NoPrimaryRepositoryError(DomainError):
 
 class InvalidActorContextError(DomainError):
     """Raised when an actor context is missing, incomplete, or invalid."""
+
+
+class InvalidExecutionError(DomainError):
+    """Raised when an execution record violates an invariant."""
+
+
+class InvalidEvidenceError(DomainError):
+    """Raised when execution evidence is missing, malformed, or uncorrelated."""
+
+
+class ApprovalRequiredError(DomainError):
+    """Raised when a governed operation lacks a required granted approval."""
+
+    def __init__(self, execution_id: object, operations: object) -> None:
+        super().__init__(
+            f"Execution {execution_id!r} requires granted approvals for: {operations!r}"
+        )
+        self.execution_id = execution_id
+        self.operations = operations
+
+
+class ApprovalTargetNotEligibleError(DomainError):
+    """Raised when an approval decision targets a terminal or ineligible execution."""
+
+    def __init__(self, approval_id: object, execution_id: object) -> None:
+        super().__init__(
+            f"Approval {approval_id!r} cannot be decided for ineligible execution {execution_id!r}"
+        )
+        self.approval_id = approval_id
+        self.execution_id = execution_id
+
+
+class InvalidExecutionTransitionError(DomainError):
+    """Raised when an execution lifecycle transition is not allowed."""
+
+    def __init__(self, from_state: object, to_state: object) -> None:
+        super().__init__(f"Invalid execution transition: {from_state!r} -> {to_state!r}")
+        self.from_state = from_state
+        self.to_state = to_state
+
+
+class ExecutionNotFoundError(DomainError):
+    """Raised when a requested execution does not exist."""
+
+    def __init__(self, execution_id: object) -> None:
+        super().__init__(f"Execution not found: {execution_id!r}")
+        self.execution_id = execution_id
+
+
+class ExecutionConcurrencyConflictError(DomainError):
+    """Raised when an execution update is based on a stale version."""
+
+    def __init__(self, execution_id: object, expected_version: int) -> None:
+        super().__init__(
+            f"Execution concurrency conflict for {execution_id!r} at version {expected_version}"
+        )
+        self.execution_id = execution_id
+        self.expected_version = expected_version
+
+
+class ApprovalConcurrencyConflictError(DomainError):
+    """Raised when an approval decision is based on a stale version."""
+
+    def __init__(self, approval_id: object, expected_version: int) -> None:
+        super().__init__(
+            f"Approval concurrency conflict for {approval_id!r} at version {expected_version}"
+        )
+        self.approval_id = approval_id
+        self.expected_version = expected_version
+
+
+class MissingExecutionEventSequenceError(DomainError):
+    """Raised when a state-changing runtime event lacks ordering."""
+
+    def __init__(self, event_name: str) -> None:
+        super().__init__(f"State-changing execution event requires a sequence: {event_name!r}")
+        self.event_name = event_name
+
+
+class UnsupportedRuntimeCapabilityError(DomainError):
+    """Raised when a runtime capability is not homologated for the pinned version."""
+
+    def __init__(self, runtime: str, runtime_version: str, capability: str) -> None:
+        super().__init__(
+            f"Runtime capability is not homologated: "
+            f"runtime={runtime!r}, version={runtime_version!r}, capability={capability!r}"
+        )
+        self.runtime = runtime
+        self.runtime_version = runtime_version
+        self.capability = capability
+
+    @property
+    def diagnostic_context(self) -> dict[str, str]:
+        """Return non-secret context suitable for logs and audit metadata."""
+        return {
+            "runtime": self.runtime,
+            "runtime_version": self.runtime_version,
+            "capability": self.capability,
+        }
+
+
+class ExecutionNotEligibleError(DomainError):
+    """Raised when project state does not permit a new execution."""
+
+    def __init__(self, project_id: object, reason: str) -> None:
+        super().__init__(f"Project {project_id!r} is not eligible for execution: {reason}")
+        self.project_id = project_id
+        self.reason = reason
+
+
+class CapabilityDeniedError(DomainError):
+    """Raised when a requested capability exceeds the authorized policy."""
+
+    def __init__(self, capabilities: object) -> None:
+        super().__init__(f"Requested capabilities are not authorized: {capabilities!r}")
+        self.capabilities = capabilities
+
+
+class ExecutionAuthorizationDeniedError(DomainError):
+    """Raised when an execution operation lacks a trusted covering decision."""
+
+    def __init__(self, actor_id: object, operation: object, target: object) -> None:
+        super().__init__(
+            f"Execution operation denied for actor {actor_id!r}: "
+            f"operation={operation!r}, target={target!r}"
+        )
+        self.actor_id = actor_id
+        self.operation = operation
+        self.target = target
+
+
+class PolicyAdministrationDeniedError(DomainError):
+    """Raised when an actor lacks authorization to administer trusted policy."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Policy administration denied for actor: {actor_id!r}")
+        self.actor_id = actor_id
+
+
+class InvalidExecutionIdentityError(DomainError):
+    """Raised when a report does not match the bound execution identity."""
+
+
+class ApprovalNotFoundError(DomainError):
+    """Raised when a requested approval does not exist."""
+
+    def __init__(self, approval_id: object) -> None:
+        super().__init__(f"Approval request not found: {approval_id!r}")
+        self.approval_id = approval_id
+
+
+class ApprovalAlreadyResolvedError(DomainError):
+    """Raised when a decided approval is decided again."""
+
+    def __init__(self, approval_id: object) -> None:
+        super().__init__(f"Approval request is already resolved: {approval_id!r}")
+        self.approval_id = approval_id
+
+
+class SelfApprovalError(DomainError):
+    """Raised when a runtime attempts to approve its own request."""
+
+    def __init__(self, actor_id: object) -> None:
+        super().__init__(f"Self-approval is not permitted for actor: {actor_id!r}")
+        self.actor_id = actor_id
 
 
 class InvalidEnvelopeError(DomainError):

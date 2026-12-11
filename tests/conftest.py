@@ -80,7 +80,10 @@ def engine(test_database_url: URL) -> Iterator[Engine]:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE configuration_profiles, audit_records, "
+                "TRUNCATE TABLE inbox_messages, outbox_messages, approval_requests, "
+                "execution_events, execution_sessions, execution_requests, "
+                "execution_capability_policy, execution_actor_permissions, "
+                "configuration_profiles, audit_records, "
                 "project_repository_associations, project_profile_selections, "
                 "project_slugs, repositories, projects RESTART IDENTITY CASCADE"
             )

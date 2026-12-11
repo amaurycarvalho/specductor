@@ -300,3 +300,286 @@ A removed project SHALL be terminal for its operational identity, and its canoni
 
 - **WHEN** a registration attempts to reuse a removed project's canonical identifier or slug
 - **THEN** the platform rejects it by default
+
+### Requirement: Archived projects are read-only
+
+The platform SHALL treat a project whose lifecycle state is `archived` as read-only and SHALL reject all content, configuration, and association mutations for that project, except for the lifecycle transitions explicitly allowed from `archived`.
+
+#### Scenario: Renaming an archived project
+
+- **WHEN** a caller requests a slug or display-name change for an `archived` project
+- **THEN** the platform rejects the change and leaves the project unchanged
+
+#### Scenario: Changing archived project configuration
+
+- **WHEN** a caller requests a profile selection change for an `archived` project
+- **THEN** the platform rejects the change and leaves the selections unchanged
+
+#### Scenario: Associating a repository with an archived project
+
+- **WHEN** a caller requests a new repository association for an `archived` project
+- **THEN** the platform rejects the association
+
+#### Scenario: De-associating a repository from an archived project
+
+- **WHEN** a caller requests a standalone repository de-association for an `archived` project
+- **THEN** the platform rejects the de-association independently of the removal lifecycle transition
+
+### Requirement: Archived lifecycle transitions remain limited
+
+From `archived`, the platform SHALL permit only the lifecycle transitions allowed by the project lifecycle model, and those transitions SHALL keep their existing guards; a removal transition MAY close active associations as part of removal rather than as a standalone de-association.
+
+#### Scenario: Unarchiving an archived project
+
+- **WHEN** an authorized actor requests the allowed `archived` to `active` transition with its required guards satisfied
+- **THEN** the platform permits the transition and records it
+
+#### Scenario: Removing an archived project
+
+- **WHEN** an authorized actor requests removal of an `archived` project with its required guards satisfied
+- **THEN** the platform permits the transition and closes active associations as part of removal
+
+#### Scenario: Disallowed transition from archived
+
+- **WHEN** a caller requests a transition from `archived` that the lifecycle model does not allow
+- **THEN** the platform rejects it without changing state
+
+### Requirement: Suspended projects are not read-only
+
+Suspension SHALL block new executions but SHALL NOT by itself make a project read-only; non-lifecycle mutations for a `suspended` project SHALL be governed by authorization and the normal association guards rather than by lifecycle immutability.
+
+#### Scenario: Mutating a suspended project
+
+- **WHEN** an authorized caller requests a rename, profile selection change, or repository association for a `suspended` project
+- **THEN** the platform does not reject the operation solely because the project is `suspended`
+
+#### Scenario: New execution for a suspended project
+
+- **WHEN** a new execution is requested for a `suspended` project
+- **THEN** the platform rejects the execution while still permitting authorized non-lifecycle mutations
+
+### Requirement: Archived immutability enforced at the domain boundary
+
+The platform SHALL enforce the archived read-only rules consistently at the application and domain boundary so that bypassing a specific transport or presentation entry point cannot mutate an `archived` project.
+
+#### Scenario: Bypassing the API layer
+
+- **WHEN** an application service or domain operation attempts a prohibited mutation for an `archived` project directly, bypassing a transport endpoint
+- **THEN** the platform rejects the mutation
+
+### Requirement: Ordinary lookup excludes archived and removed projects
+
+Ordinary project lookup SHALL NOT return `archived` or `removed` projects, including lookup by canonical identifier or slug, unless a privileged administrative or audit context is explicitly established at the application boundary.
+
+#### Scenario: Ordinary lookup by identifier
+
+- **WHEN** an ordinary caller looks up an `archived` or `removed` project by canonical identifier
+- **THEN** the platform does not return the project through the ordinary lookup path
+
+#### Scenario: Ordinary lookup by slug
+
+- **WHEN** an ordinary caller resolves an `archived` or `removed` project slug through the ordinary lookup path
+- **THEN** the platform does not return the project
+
+### Requirement: Privileged administrative and audit lookup
+
+The platform SHALL provide a privileged lookup path that is distinct from ordinary lookup and that SHALL allow authorized administrative and audit callers to read `archived` and `removed` project records and their history.
+
+#### Scenario: Administrative lookup of a removed project
+
+- **WHEN** an authorized administrative caller uses the privileged lookup path for a `removed` project
+- **THEN** the platform returns the project record and its preserved history
+
+#### Scenario: Audit lookup of an archived project
+
+- **WHEN** an authorized audit caller uses the privileged lookup path for an `archived` project
+- **THEN** the platform returns the project record and its lifecycle history
+
+### Requirement: Privileged lookup enforces a trusted authorization decision
+
+Project registration SHALL NOT implement authentication, authorization policy evaluation, or IAM. The application layer SHALL enforce a trusted authorization decision produced by the Control Plane authorization boundary (owned by `platform-security-governance`) before invoking any privileged project-registration repository operation, and SHALL NOT treat a valid `ActorContext` alone, an arbitrary parameter, flag, or scope string as authorization.
+
+#### Scenario: Arbitrary access-scope parameter
+
+- **WHEN** a caller supplies an ad hoc parameter such as an include-archived flag without a trusted authorization decision
+- **THEN** the platform does not treat the parameter as authorization and does not expose excluded projects
+
+#### Scenario: Fabricated or unverified actor context
+
+- **WHEN** a caller supplies an `ActorContext` that is valid in structure but is not accompanied by a trusted authorization decision
+- **THEN** project registration does not treat the actor context as proof of privilege and denies the privileged lookup
+
+#### Scenario: Trusted authorization decision
+
+- **WHEN** the Control Plane authorization boundary establishes a trusted administrative or audit decision covering the requested operation
+- **THEN** the application layer permits the privileged lookup and does not re-evaluate authorization policy itself
+
+#### Scenario: Enforcement before privileged access
+
+- **WHEN** the application layer handles a privileged lookup
+- **THEN** it validates the authorization decision before invoking the privileged repository operation
+
+### Requirement: Privileged access is audited through the audit-trail contract
+
+Privileged administrative and audit lookups SHALL be recorded through the `audit-trail` contract with the actor context and correlation identifiers, and denied privileged lookups SHALL be recorded as denials, without project registration redefining audit record fields.
+
+#### Scenario: Recording privileged access
+
+- **WHEN** a privileged lookup is authorized and performed
+- **THEN** the access is recorded through the audit-trail contract with the actor context and correlation identifier
+
+#### Scenario: Recording a privileged denial
+
+- **WHEN** a privileged lookup is denied because authorization is absent or insufficient
+- **THEN** the denial is recorded through the audit-trail contract
+
+### Requirement: No reverse dependency from project registration
+
+Project registration SHALL NOT acquire a dependency on orchestration, provisioning, or messaging to support lookup authorization, and SHALL depend only on the Control Plane security-governance authorization contract for privileged lookup.
+
+#### Scenario: Dependency direction
+
+- **WHEN** the privileged lookup authorization path is inspected
+- **THEN** it depends on the Control Plane authorization contract and not on orchestration, provisioning, or a messaging transport
+
+### Requirement: Association temporal semantics
+
+Association timestamps SHALL represent comparable, timezone-aware instants persisted and compared in UTC. `began_at` SHALL be the instant the association became effective and `ended_at` SHALL be the instant it ceased to be effective. An active association SHALL have a null `ended_at`; a closed association SHALL have a non-null `ended_at`.
+
+#### Scenario: Timezone-aware instants
+
+- **WHEN** an association is written
+- **THEN** `began_at` and any `ended_at` are timezone-aware and stored in UTC
+
+#### Scenario: Active association has no end time
+
+- **WHEN** an association is active
+- **THEN** its `ended_at` is null
+
+#### Scenario: Closed association has an end time
+
+- **WHEN** an association is closed
+- **THEN** its `ended_at` is non-null and at least as late as `began_at`
+
+### Requirement: Closed associations are fully immutable historical records
+
+After an association becomes `closed`, the platform SHALL reject any modification to that association record, including `began_at`, `ended_at`, `is_primary`, project identity, repository identity, any persisted actor reference, status, and any other association field, while allowing the single transition that closes an active association.
+
+#### Scenario: Updating a closed association timestamp
+
+- **WHEN** an update attempts to change `began_at` or `ended_at` on a closed association
+- **THEN** PostgreSQL rejects the update and the historical record is unchanged
+
+#### Scenario: Updating a closed association primary flag
+
+- **WHEN** an update attempts to change `is_primary` on a closed association
+- **THEN** PostgreSQL rejects the update
+
+#### Scenario: Re-parenting a closed association
+
+- **WHEN** an update attempts to change the `project_id` or `repository_id` of a closed association
+- **THEN** PostgreSQL rejects the update
+
+#### Scenario: Reopening a closed association
+
+- **WHEN** an update attempts to change a closed association's status back to `active`
+- **THEN** PostgreSQL rejects the update
+
+### Requirement: Database enforcement agrees with application behavior
+
+The platform SHALL enforce closed-association immutability with a PostgreSQL trigger or constraint rather than relying exclusively on application-level validation, and the application behavior SHALL agree with the database enforcement. The trigger SHALL allow the legitimate active-to-closed transition and reject every update once the row is closed.
+
+#### Scenario: Direct database mutation
+
+- **WHEN** a direct database update bypasses the application and modifies a closed association
+- **THEN** the database trigger or constraint rejects it
+
+#### Scenario: Legitimate closure allowed
+
+- **WHEN** an active association is updated once to set `status` to `closed` and its `ended_at`
+- **THEN** the trigger permits the transition
+
+#### Scenario: Application error translation
+
+- **WHEN** the database rejects a closed-association mutation
+- **THEN** the application translates the rejection into a meaningful domain error rather than masking it as success
+
+### Requirement: Closed-association timestamp ordering
+
+The platform SHALL enforce a database check constraint requiring that, whenever `ended_at` is not null, `ended_at` is greater than or equal to `began_at`.
+
+#### Scenario: Invalid closed interval
+
+- **WHEN** a write would produce a closed association whose `ended_at` is earlier than its `began_at`
+- **THEN** the database rejects the write
+
+### Requirement: Historical associations remain readable
+
+The platform SHALL preserve read access to closed associations that are not deleted, and immutability SHALL NOT prevent querying historical associations.
+
+#### Scenario: Reading closed history
+
+- **WHEN** an authorized caller reads associations that have been closed
+- **THEN** the platform returns the closed records and their preserved fields
+
+### Requirement: Concurrency verified with PostgreSQL integration tests
+
+The project-registration test suite SHALL include PostgreSQL integration tests that use independent database transactions to exercise concurrent association creation, primary-association changes, de-association, and attempted modification of closed rows, and SHALL verify that database constraints remain authoritative under concurrent execution rather than relying exclusively on mocks or SQLite.
+
+#### Scenario: Concurrent association attempts
+
+- **WHEN** two independent transactions concurrently attempt to associate the same repository with different projects
+- **THEN** PostgreSQL permits at most one active association and rejects the other
+
+#### Scenario: Concurrent primary establishment
+
+- **WHEN** two independent transactions concurrently attempt to establish or change the primary association for the same project
+- **THEN** PostgreSQL permits at most one active primary association and rejects the other
+
+#### Scenario: Concurrent de-association
+
+- **WHEN** independent transactions concurrently attempt to close the same or competing associations
+- **THEN** the final persisted state satisfies the active-association and primary invariants
+
+#### Scenario: Concurrent modification of a closed row
+
+- **WHEN** an independent transaction attempts to modify a closed association while other transactions proceed
+- **THEN** PostgreSQL rejects the modification and the historical record is unchanged
+
+#### Scenario: Final persisted state is correct
+
+- **WHEN** concurrent transactions complete
+- **THEN** the persisted state satisfies all uniqueness and immutability constraints
+
+#### Scenario: Rollback leaves no partial state
+
+- **WHEN** a concurrent transaction that loses a race rolls back
+- **THEN** no partial association state from that transaction remains
+
+#### Scenario: Deterministic tests
+
+- **WHEN** the concurrency tests run
+- **THEN** they rely on explicit transaction coordination rather than arbitrary timing or sleeps and produce deterministic results
+
+### Requirement: Concurrent failures map to domain outcomes
+
+The platform SHALL translate database uniqueness and integrity violations under concurrent execution into meaningful domain or application conflict outcomes, and SHALL NOT mask unrelated database errors as conflict conditions.
+
+#### Scenario: Conflict translation
+
+- **WHEN** a concurrent write loses a uniqueness race
+- **THEN** the platform reports a domain conflict rather than a generic failure
+
+#### Scenario: Unrelated database error
+
+- **WHEN** a concurrent write fails for a reason unrelated to the association uniqueness constraints
+- **THEN** the platform surfaces the underlying error instead of reporting it as a conflict
+
+### Requirement: Database and application guarantees are distinguished
+
+The platform SHALL distinguish guarantees enforced by database constraints and triggers from conflict handling performed in the application, and SHALL NOT rely on application logic for invariants that the database must enforce.
+
+#### Scenario: Documenting the guarantee
+
+- **WHEN** association integrity is verified
+- **THEN** the evidence identifies which guarantee is database-enforced and which is application-level conflict handling

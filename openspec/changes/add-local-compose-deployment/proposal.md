@@ -10,7 +10,7 @@ The foundation defines Docker Compose as the initial local deployment profile bu
 - Define a versioned Docker Compose profile with Control Plane, orchestration runtime, restricted provisioner, ephemeral execution containers, PostgreSQL, RabbitMQ as a separate broker service, persistent storage, networks, and external configuration.
 - Preserve the Control Plane and Execution Plane separation, with no container-management privileges for the orchestration runtime.
 - Use PostgreSQL as the official persistence backend from the beginning and keep it authoritative while RabbitMQ provides transport.
-- Pin the RabbitMQ image, persist its data in a dedicated volume, expose it only on the internal platform network, and externalize least-privilege broker credentials.
+- Add RabbitMQ as a separate broker service with a pinned image and digest, durable volume, health and restart behavior, internal network connectivity, loopback-only AMQP/management host exposure, and externalized least-privilege credentials.
 - Define broker health, startup, restart, backup, recovery, and graceful-unavailability behavior, including publication of pending Outbox records when the broker returns.
 - Define data treatment, health signals, observability, container lifecycle, service dependencies, backup/restore, and upgrade/rollback behavior.
 - Define compatibility metadata linking the platform image, deployment bundle, schema, and configuration versions.
@@ -20,7 +20,7 @@ The foundation defines Docker Compose as the initial local deployment profile bu
 
 ### New Capabilities
 
-- `local-deployment`: Defines runnable versioned Docker Compose deployment assets, component separation, the RabbitMQ broker service, operational health, external configuration, data treatment, backup/restore, and compatibility metadata.
+- `local-deployment` (proposed capability delta): Defines runnable versioned Docker Compose deployment assets, component separation, the RabbitMQ broker service, operational health, external configuration, data treatment, backup/restore, and compatibility metadata. It becomes canonical only through the normal approved integration process.
 
 ### Modified Capabilities
 
@@ -28,4 +28,6 @@ None.
 
 ## Impact
 
-This change adds a capability specification, design, and implementation tasks for the local deployment profile, including RabbitMQ as a separate broker service. It depends on `add-restricted-execution-provisioning` and `add-control-plane-orchestration` for the provisioning and messaging contracts, and consumes the versioning policy in `docs/misc/versioning-policy.md` and the retention guidance in `docs/misc/data-retention-and-recovery.md`.
+This change adds a capability specification, design, and implementation tasks for the local deployment profile, including RabbitMQ as a separate broker service. It defines deployment topology and operations only; platform-wide runtime policy and canonical RabbitMQ conformance are handled by complementary changes that consume this deployment and are not prerequisites for it.
+
+It also depends on `add-local-rabbitmq-messaging-infrastructure` for the real local broker service, adapter, and broker validation; on `add-restricted-execution-provisioning` and `add-control-plane-orchestration` for the provisioning and messaging contracts; and on the corrected orchestration authorization, concurrency, and messaging changes for the final component behavior. It consumes the versioning policy in `docs/misc/versioning-policy.md` and the retention guidance in `docs/misc/data-retention-and-recovery.md`.

@@ -170,3 +170,27 @@ The provisioner SHALL clean up workspaces, worktrees, transient containers, cach
 
 - **WHEN** an execution fails or is cancelled
 - **THEN** the provisioner removes its temporary resources and records the cleanup result
+
+### Requirement: Post-commit cleanup and revocation
+
+The provisioner SHALL perform credential revocation and physical resource cleanup for a de-association or removal only after the owning PostgreSQL state transition has committed, SHALL keep logical de-association or removal distinct from physical cleanup, and SHALL reconcile partial cleanup or revocation failures.
+
+#### Scenario: Cleanup after commit
+
+- **WHEN** a de-association or removal state transition commits and a cleanup command is delivered
+- **THEN** the provisioner performs the physical cleanup and revocation only after that commit
+
+#### Scenario: No cleanup before commit
+
+- **WHEN** the owning state transition has not committed
+- **THEN** the provisioner performs no irreversible cleanup or credential revocation
+
+#### Scenario: Logical versus physical state
+
+- **WHEN** the logical de-association or removal has committed but physical cleanup is pending or fails
+- **THEN** the provisioner keeps the logical transition valid and records the physical cleanup as pending or failed for reconciliation
+
+#### Scenario: Partial cleanup reconciliation
+
+- **WHEN** a cleanup or revocation step fails partway through
+- **THEN** the provisioner records the partial failure and reconciles the remaining work instead of reporting complete success

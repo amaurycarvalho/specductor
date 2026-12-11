@@ -35,6 +35,11 @@ Normative behavior lives in OpenSpec specifications; this map only routes docume
 | GitHub integration permissions | `docs/misc/github-integration-permissions.md` | Minimum GitHub App/token scopes and release-evidence policy | GitHub governance lifecycle (specs) or CI workflow detail |
 | Versioning policy | `docs/misc/versioning-policy.md` | Versioning of images, bundles, schema, and configuration plus upgrade/rollback decision | Changelog entries or release execution steps |
 | Actor identity contract | `docs/misc/actor-identity.md` | Actor context fields, identification-versus-authorization boundary, and propagation across asynchronous operations | Authentication providers, sessions, or authorization policy evaluation |
+| Hermes runtime homologation | `docs/misc/hermes-homologation.md` | Pinned orchestration-runtime version and per-capability verification evidence | Runtime protocol implementation, execution state, or broker configuration |
+| RabbitMQ messaging validation | `docs/misc/rabbitmq-validation.md` | Local broker provenance, topology, retry/dead-letter behavior, test commands, and real-broker evidence | Application messaging contracts, execution state, or authorization policy |
+| Local container services setup | `docs/misc/local-container-services.md` | Docker Rootless, rootful, and Docker Desktop prerequisites plus step-by-step local configuration, startup, verification, and cleanup of PostgreSQL, RabbitMQ, and the optional Hermes profile | Runtime homologation evidence, broker validation evidence, or application messaging contracts |
+| Messaging-backed orchestration | `docs/misc/orchestration-messaging.md` | Application command/event wiring, transaction boundaries, runtime-reference persistence, and the application/transport/runtime responsibility split | Broker topology or real-broker evidence, execution state ownership, or authorization policy |
+| Messaging data safety and Inbox retention | `docs/misc/messaging-data-safety.md` | Permitted message fields, minimization, bounded redaction limits, producer responsibilities, special-path idempotency, and Inbox retention | Broker topology, execution lifecycle semantics, or audit record ownership |
 
 ## Ownership rules
 

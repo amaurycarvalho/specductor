@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: specductor
       POSTGRES_DB: specductor
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - specductor-postgres:/var/lib/postgresql/data
     healthcheck:
@@ -15,5 +15,83 @@ services:
       timeout: 5s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:4.4.1-management@sha256:73dca939cbad888a3111f3db20800f1d30d6c66cae55339423bbfa4e7a425fb7
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER is required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:?RABBITMQ_VHOST is required}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:?RABBITMQ_VHOST is required}
+      RABBITMQ_APP_USER: ${RABBITMQ_APP_USER:?RABBITMQ_APP_USER is required}
+      RABBITMQ_APP_PASSWORD: ${RABBITMQ_APP_PASSWORD:?RABBITMQ_APP_PASSWORD is required}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - specductor-rabbitmq:/var/lib/rabbitmq
+      - ./docker/rabbitmq/init-users.sh:/etc/specductor/init-users.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "gosu rabbitmq rabbitmq-diagnostics -q ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - specductor-messaging-bridge
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  hermes:
+    profiles: ["hermes"]
+    image: nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
+    container_name: specductor-hermes
+    command: ["gateway", "run"]
+    restart: unless-stopped
+    environment:
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${API_SERVER_KEY:-}
+      API_SERVER_MODEL_NAME: ${HERMES_MODEL:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    ports:
+      - "127.0.0.1:${HERMES_API_PORT:-8642}:8642"
+    volumes:
+      - specductor-hermes-data:/opt/data
+    networks:
+      - specductor-hermes-bridge
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8642/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+
 volumes:
   specductor-postgres:
+  specductor-rabbitmq:
+  specductor-hermes-data:
+
+networks:
+  specductor-messaging-bridge:
+    driver: bridge
+  specductor-hermes-bridge:
+    driver: bridge

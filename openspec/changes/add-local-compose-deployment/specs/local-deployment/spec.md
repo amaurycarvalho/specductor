@@ -26,7 +26,7 @@ The deployment profile SHALL keep distinct boundaries for Control Plane services
 
 ### Requirement: RabbitMQ broker service
 
-The deployment SHALL run RabbitMQ as a separate service using an official, version-pinned image, SHALL record the required broker version in release compatibility metadata, and SHALL NOT embed the broker in the platform image or require a custom broker image without a concrete justification.
+The deployment SHALL run RabbitMQ as a separate service using a pinned image reference and digest recorded in deployment compatibility metadata, SHALL record the required broker version in release compatibility metadata, and SHALL NOT embed the broker in the platform image or require a custom broker image without a concrete justification.
 
 #### Scenario: Inspecting the deployment
 
@@ -63,12 +63,12 @@ The deployment SHALL define a broker health check and readiness expectation, ord
 
 ### Requirement: Broker network exposure and credentials
 
-The deployment SHALL keep RabbitMQ messaging and management interfaces on the internal platform network, SHALL NOT expose them publicly by default, and SHALL externalize broker credentials with scoped, least-privilege permissions per platform component.
+The deployment SHALL connect RabbitMQ to the internal platform network for service-to-service communication. It SHALL publish AMQP and management host access only on loopback for local diagnostics and integration tests, SHALL NOT publish those interfaces on non-loopback or public host addresses, and SHALL externalize broker credentials with scoped, least-privilege permissions per platform component.
 
 #### Scenario: Checking broker exposure
 
 - **WHEN** an operator inspects the running deployment
-- **THEN** RabbitMQ messaging and management ports are not reachable from outside the internal platform network
+- **THEN** RabbitMQ has internal network connectivity for platform services and any host-published AMQP or management interface is bound only to loopback
 
 #### Scenario: Using scoped credentials
 
