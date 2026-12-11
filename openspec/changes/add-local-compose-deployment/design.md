@@ -6,8 +6,6 @@ The foundation selects Docker Compose as the initial deployment profile: a Contr
 
 This change is the primary owner of local deployment topology, service boundaries, persistence, volumes, configuration, operations, and future deployment portability. It consumes the Control Plane–orchestration and messaging contracts from `add-control-plane-orchestration` and the provisioning boundary from `add-restricted-execution-provisioning`.
 
-It also consumes the platform-wide unprivileged runtime requirements from `establish-unprivileged-container-runtime-compatibility`. The dependency direction is `establish-unprivileged-container-runtime-compatibility` → `add-local-compose-deployment`. The deployment implements the policy in Compose configuration, scripts, Makefile targets, documentation, and tests, but does not redefine the policy or the RabbitMQ requirements owned by `local-messaging-environment`.
-
 The `local-deployment` capability remains a proposed capability delta until this change is approved and integrated. It must not be copied into canonical specifications or treated as an integrated platform contract beforehand.
 
 ## Goals / Non-Goals
@@ -17,9 +15,8 @@ The `local-deployment` capability remains a proposed capability delta until this
 - Provide a runnable Compose profile and deployment bundle for a supported release.
 - Preserve the separation between Control Plane, orchestration runtime, provisioning, execution containers, and the message broker.
 - Use PostgreSQL as the official persistence backend from the beginning.
-- Run RabbitMQ as a separate broker service using the canonical `local-messaging-environment` image/digest, durable state, internal network connectivity, canonical loopback-only host exposure, and least-privilege credentials.
+- Run RabbitMQ as a separate broker service using a pinned image and digest, durable state, internal network connectivity, loopback-only host exposure, and least-privilege credentials.
 - Keep configuration and secrets external.
-- Consume and implement the platform-wide unprivileged runtime compatibility requirements.
 - Expose health and observability without secrets.
 - Document backup, restore, upgrade, and rollback.
 - Preserve a deployment model that evolves to VPS or cloud without a fundamental redesign.
@@ -33,9 +30,8 @@ The `local-deployment` capability remains a proposed capability delta until this
 - Bundle client-project configuration.
 - Configure RabbitMQ clustering, quorum queues, federation, or multi-region messaging for the MVP.
 - Expose RabbitMQ messaging or management ports on non-loopback or public interfaces by default.
-- Remove or weaken the canonical loopback-only host access required for local diagnostics and integration tests.
-- Redefine platform-wide host privilege, containment, runtime-profile, persistence, exposure, resource-limit, evidence, or exception-governance policy.
-- Redefine RabbitMQ-specific topology, health, cookie, process-identity, or messaging-reliability requirements owned by `local-messaging-environment`.
+- Remove or weaken the loopback-only host access required for local diagnostics and integration tests.
+- Define platform-wide host privilege, runtime-profile, messaging, or exception-governance policy; this change defines local deployment topology and operations only.
 
 ## Decisions
 
@@ -77,7 +73,7 @@ The Docker Compose profile is the first deployment profile, not a separate produ
 
 ### 10. RabbitMQ is a separate, pinned broker service
 
-RabbitMQ runs as an independent container using the image reference and digest owned by `local-messaging-environment`. The deployment references that canonical source rather than maintaining a second independently updated digest. It is not embedded in the SpecDuctor platform image and it is not a custom image unless a concrete requirement justifies one. The broker version is recorded in release compatibility metadata and documented against the platform release.
+RabbitMQ runs as an independent container using a pinned image reference and digest recorded in deployment compatibility metadata. It is not embedded in the SpecDuctor platform image and it is not a custom image unless a concrete requirement justifies one. The broker version is recorded in release compatibility metadata and documented against the platform release.
 
 ### 11. Broker state, health, and lifecycle are explicit
 
@@ -85,31 +81,7 @@ The broker uses a named persistent data volume so exchanges, queues, bindings, a
 
 ### 12. Broker exposure and credentials are restricted
 
-RabbitMQ connects to the internal platform network for service-to-service communication. The canonical AMQP and management host access required by `local-messaging-environment` for local diagnostics and integration tests is published only on loopback; those interfaces are never published on non-loopback or public host addresses. Management access is limited to appropriate administrative use. Credentials are externalized through configuration and secret references rather than baked into images or the bundle, and each component uses scoped, least-privilege RabbitMQ credentials rather than a single unrestricted account.
-
-### 13. The deployment consumes the unprivileged runtime contract
-
-The deployment implements the applicable requirements from `establish-unprivileged-container-runtime-compatibility` in its own artifacts. The dependency direction is `establish-unprivileged-container-runtime-compatibility` → `add-local-compose-deployment`; this deployment must not be a prerequisite for establishing the policy. It does not restate or weaken the platform-wide policy.
-
-The merge-order gate is manual: the policy must be reviewed, approved, and integrated before deployment implementation or integration, and the deployment must not be archived or merged as complete while the policy remains unapproved or unintegrated. OpenSpec currently exposes no supported cross-change dependency metadata, so the gate is enforced through review and task sequencing rather than automatic OpenSpec enforcement.
-
-Any exception must be governed by the upstream platform-wide exception requirement, including documented justification, explicit scope, operational consequences, authorized approval, and evaluation of less-privileged alternatives. The deployment must not define a competing exception rule or treat an exception as a default.
-
-| Established requirement | Deployment implementation | Deployment tasks |
-| --- | --- | --- |
-| Host privilege independence | No `sudo`, mandatory `docker` group, or host administrative prerequisite in targets, scripts, or setup guidance | 4.2 |
-| No automatic host-security changes | No automatic permission, group, ownership, daemon-configuration, or security-setting mutation | 4.2 |
-| Unprivileged platform service containers | No privileged mode, Docker socket mount, unnecessary capability, host networking, or host-specific UID/GID injection | 4.3; existing 1.2 |
-| Official image privilege handling | Preserve official entrypoints and non-root application identities after documented bootstrap | 4.3 |
-| Supported runtime profiles | Document conventional Docker Engine, Docker Rootless, and Docker Desktop profiles | 4.4; 5.2–5.4 |
-| Runtime host prerequisites | Document daemon access, subordinate UID/GID mappings, and cgroup prerequisites per profile | 4.4 |
-| Local-only network exposure | Keep internal network connectivity and publish canonical host-accessible ports only on loopback; validate every published port | 4.6; 4.8; existing 1.7 |
-| Privilege-independent persistent storage | Use named volumes without host ownership changes and preserve data across restarts | 4.7; existing 1.3 |
-| Runtime selection and Compose compatibility | Consistent Docker CLI and Compose selection, context and `DOCKER_HOST` guidance, and explicit v1/v2 limitations | 4.5 |
-| Resource-limit enforcement claims | Do not claim CPU or memory enforcement when the selected Compose/runtime path does not enforce it | 4.5 |
-| Compatibility evidence levels | Consume the `deployment-and-operations` evidence classification and record deployment-specific static/configuration, conventional, rootless, and Docker Desktop evidence separately | 4.9; 5.1–5.4 |
-| Host privilege exception governance | Consume the platform-wide exception requirement; do not define a competing deployment-local exception rule | 4.1 |
-| RabbitMQ ownership boundary | Consume the canonical image/digest, volume, cookie ownership, process identity, initialization, health, internal network, loopback host access, and integration-reliability requirements without redefining them | 4.8; existing 1.6–1.7; 5.1–5.2 |
+RabbitMQ connects to the internal platform network for service-to-service communication. The AMQP and management host access for local diagnostics and integration tests is published only on loopback; those interfaces are never published on non-loopback or public host addresses. Management access is limited to appropriate administrative use. Credentials are externalized through configuration and secret references rather than baked into images or the bundle, and each component uses scoped, least-privilege RabbitMQ credentials rather than a single unrestricted account.
 
 ## Deployment topology
 
@@ -118,7 +90,7 @@ Any exception must be governed by the upstream platform-wide exception requireme
 - **provisioner**: restricted provisioning boundary; the only component that creates and manages execution containers; mounts only project-scoped volumes.
 - **execution containers**: ephemeral, provisioner-managed workloads; not part of the long-running Compose service set.
 - **postgres**: persistent platform state and audit.
-- **rabbitmq**: the initial asynchronous message broker; durable queues and persistent messages in a dedicated volume; internal network connectivity with canonical AMQP and management host access published only on loopback; health-checked and restart-managed.
+- **rabbitmq**: the initial asynchronous message broker; durable queues and persistent messages in a dedicated volume; internal network connectivity with AMQP and management host access published only on loopback; health-checked and restart-managed.
 - **volumes**: `platform-data`, `retained-evidence`, and `broker-data` persistent; `workspaces` disposable.
 - **networks**: a control network, an internal messaging network, and project-scoped execution network. The broker is reachable only from the platform components that need it.
 
@@ -157,19 +129,14 @@ Any exception must be governed by the upstream platform-wide exception requireme
 - [Orchestration runtime gains container control] → Keep it out of the Docker socket and route all provisioning through the restricted provisioner.
 - [Local topology diverges from remote] → Keep component contracts stable and isolate environment-specific concerns.
 - [Broker becomes a hidden single point of failure] → Persist authoritative state in PostgreSQL, persist broker state in a dedicated volume, and have consumers tolerate broker unavailability.
-- [Broker exposure or shared credentials] → Keep service traffic on the internal network, publish canonical host access only on loopback, externalize credentials, and scope broker permissions per component.
+- [Broker exposure or shared credentials] → Keep service traffic on the internal network, publish host access only on loopback, externalize credentials, and scope broker permissions per component.
 - [Broker data treated as authority] → Recover execution state from PostgreSQL and use broker persistence only for message delivery.
-- [Deployment redefines platform policy] → Consume the established unprivileged runtime contract, keep policy ownership in the platform capabilities, and record any exception under upstream governance.
-- [Manual merge-order gate is overlooked] → State the gate in both changes and verify it during review because OpenSpec cannot enforce cross-change dependencies.
-- [Exception becomes a default assumption] → Consume the platform-wide exception governance requirement; the deployment must not define a competing exception rule.
 
 ## Migration Plan
 
 1. Author the Compose profile, bundle template, and compatibility metadata.
-2. Map and implement the applicable unprivileged runtime requirements, including host privilege independence, exception governance, containment, runtime profiles, Compose behavior, persistence, port exposure, resource-limit claims, and evidence classification.
-3. Add the RabbitMQ service using the canonical local-messaging image/digest, persistent volume, health check, restart policy, internal network connectivity, loopback-only host access, and externalized scoped credentials.
-4. Implement health checks and external configuration loading, including broker dependency handling.
-5. Validate a start from the bundle in a clean environment, including starting with the broker temporarily unavailable and recovering the Outbox backlog when it returns.
-6. Validate the backup/restore and upgrade/rollback procedures, including broker data lifecycle.
-7. Verify the orchestration runtime has no container-management privileges and multi-project isolation holds.
-8. Record runtime evidence separately for each claimed runtime profile; leave unavailable profiles pending.
+2. Add the RabbitMQ service using a pinned image/digest, persistent volume, health check, restart policy, internal network connectivity, loopback-only host access, and externalized scoped credentials.
+3. Implement health checks and external configuration loading, including broker dependency handling.
+4. Validate a start from the bundle in a clean environment, including starting with the broker temporarily unavailable and recovering the Outbox backlog when it returns.
+5. Validate the backup/restore and upgrade/rollback procedures, including broker data lifecycle.
+6. Verify the orchestration runtime has no container-management privileges and multi-project isolation holds.
