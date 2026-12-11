@@ -14,6 +14,7 @@ The platform is at its foundation stage. Runnable release assets will be publish
 - [Specifications](openspec/specs/)
 - [Architecture Decision Records](docs/adrs/)
 - [Requests for Comments](docs/rfcs/)
+- [Local Container Services Setup](docs/misc/local-container-services.md)
 
 ## User
 
