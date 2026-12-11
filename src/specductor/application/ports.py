@@ -211,14 +211,10 @@ class ExecutionPolicyStore(Protocol):
     ) -> None:
         """Replace the capability policy for a project operation."""
 
-    def list_actor_permissions(
-        self, project_id: UUID
-    ) -> Sequence[tuple[str, str]]:
+    def list_actor_permissions(self, project_id: UUID) -> Sequence[tuple[str, str]]:
         """Return actor and operation pairs granted for a project."""
 
-    def list_capability_policy(
-        self, project_id: UUID, operation: str
-    ) -> Sequence[str]:
+    def list_capability_policy(self, project_id: UUID, operation: str) -> Sequence[str]:
         """Return the capabilities granted for a project operation."""
 
 

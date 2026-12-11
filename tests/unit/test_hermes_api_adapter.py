@@ -176,9 +176,9 @@ def test_sse_events_are_parsed_and_redacted_on_failure() -> None:
             200,
             headers={"Content-Type": "text/event-stream"},
             content=(
-                b'id: 1\nevent: approval.request\n'
+                b"id: 1\nevent: approval.request\n"
                 b'data: {"run_id": "run_1", "request_id": "r-1"}\n\n'
-                b'event: run.completed\n'
+                b"event: run.completed\n"
                 b'data: {"run_id": "run_1", "status": "completed"}\n\n'
             ),
         )

@@ -290,8 +290,7 @@ def test_cross_project_and_capability_escalation_fail_closed(
 
     denials = audit_records(session, "execution.request")
     assert any(
-        record.outcome is AuditOutcome.DENIED
-        and record.metadata["target"] == str(second.id)
+        record.outcome is AuditOutcome.DENIED and record.metadata["target"] == str(second.id)
         for record in denials
     )
     assert any(
@@ -330,14 +329,10 @@ def test_every_execution_operation_rejects_a_missing_decision(
 
     with pytest.raises(ExecutionAuthorizationDeniedError):
         service.cancel(
-            CancelExecutionCommand(
-                actor=intruder, execution_id=execution.id, reason="unauthorized"
-            )
+            CancelExecutionCommand(actor=intruder, execution_id=execution.id, reason="unauthorized")
         )
     with pytest.raises(ExecutionAuthorizationDeniedError):
-        service.record_timeout(
-            TimeoutExecutionCommand(actor=intruder, execution_id=execution.id)
-        )
+        service.record_timeout(TimeoutExecutionCommand(actor=intruder, execution_id=execution.id))
     with pytest.raises(ExecutionAuthorizationDeniedError):
         service.report_event(
             ReportExecutionEventCommand(
@@ -451,9 +446,7 @@ def test_default_messaging_policy_denies_publication_and_consumption(
     )
     broker.publish(message)
     calls = []
-    InboxProcessor(inbox, broker).consume(
-        "specductor.execution.events", "test", calls.append
-    )
+    InboxProcessor(inbox, broker).consume("specductor.execution.events", "test", calls.append)
     assert calls == []
     assert inbox.contains(message.message_id, "test:unauthorized")
 
@@ -480,9 +473,7 @@ def test_authenticated_service_identity_is_required_for_scoped_messaging(
         {},
     )
     broker = InMemoryBroker()
-    report = OutboxPublisher(
-        outbox, broker, security=policy, publisher=identity
-    ).publish_pending()
+    report = OutboxPublisher(outbox, broker, security=policy, publisher=identity).publish_pending()
     assert report.published
 
     unauthorized = ServiceIdentity(

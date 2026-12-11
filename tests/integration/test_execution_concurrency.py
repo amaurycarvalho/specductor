@@ -484,4 +484,3 @@ def test_execution_binding_must_match_canonical_association(
         with pytest.raises(DBAPIError):
             store.add_execution(execution)
         store.rollback()
-

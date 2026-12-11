@@ -73,9 +73,7 @@ class RabbitMqBroker:
         deliveries: list[BrokerDelivery] = []
         for _ in range(limit):
             try:
-                method, properties, body = self._channel.basic_get(
-                    queue=queue, auto_ack=False
-                )
+                method, properties, body = self._channel.basic_get(queue=queue, auto_ack=False)
             except (pika.exceptions.AMQPError, OSError) as error:
                 self._close()
                 raise BrokerUnavailableError("RabbitMQ consume failed") from error
@@ -232,9 +230,7 @@ class RabbitMqBroker:
             raise ValueError("message body must be an object")
         return OperationEnvelope.from_mapping(decoded)
 
-    def _declare_topology(
-        self, channel: pika.adapters.blocking_connection.BlockingChannel
-    ) -> None:
+    def _declare_topology(self, channel: pika.adapters.blocking_connection.BlockingChannel) -> None:
         for exchange in self._topology.exchanges():
             channel.exchange_declare(
                 exchange=exchange.name,

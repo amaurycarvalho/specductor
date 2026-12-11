@@ -122,14 +122,12 @@ HOMOLOGATION = HomologationEvidence(
         HomologationCapability(
             COMPATIBILITY_CAPABILITY,
             True,
-            "Pinned runtime /health, /health/detailed, and /v1/capabilities verified "
-            "(2026-12-11).",
+            "Pinned runtime /health, /health/detailed, and /v1/capabilities verified (2026-12-11).",
         ),
         HomologationCapability(
             "authentication",
             True,
-            "Valid bearer key accepted; invalid bearer key returned HTTP 401 "
-            "(2026-12-11).",
+            "Valid bearer key accepted; invalid bearer key returned HTTP 401 (2026-12-11).",
         ),
         HomologationCapability(
             "session.behavior",
@@ -139,8 +137,7 @@ HOMOLOGATION = HomologationEvidence(
         HomologationCapability(
             CANCELLATION_CAPABILITY,
             True,
-            "Active runtime run reached terminal cancelled after stop request "
-            "(2026-12-11).",
+            "Active runtime run reached terminal cancelled after stop request (2026-12-11).",
         ),
         HomologationCapability(
             APPROVAL_CAPABILITY,

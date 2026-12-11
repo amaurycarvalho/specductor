@@ -79,9 +79,7 @@ class ExecutionPolicyAdapter:
         """
         current = now or datetime.now(UTC)
         try:
-            has_permission = self._store.actor_has_permission(
-                actor.actor_id, project_id, operation
-            )
+            has_permission = self._store.actor_has_permission(actor.actor_id, project_id, operation)
             if not has_permission:
                 return None
             capabilities = self._store.authorized_capabilities(project_id, operation)
@@ -160,9 +158,7 @@ class PolicyAdministrationService:
             actor,
             project_id,
             action="policy.admin.grant",
-            apply=lambda: self._grant(
-                project_id, target_actor_id, operation, capabilities
-            ),
+            apply=lambda: self._grant(project_id, target_actor_id, operation, capabilities),
             metadata={"target_actor": target_actor_id, "target_operation": operation},
         )
 

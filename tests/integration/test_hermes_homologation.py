@@ -55,9 +55,9 @@ HERMES_PROVIDER_KEY = next(
     None,
 )
 
-if (
-    HERMES_URL is None or HERMES_API_KEY is None or HERMES_PROVIDER_KEY is None
-) and os.environ.get("HERMES_REQUIRE") != "1":
+if (HERMES_URL is None or HERMES_API_KEY is None or HERMES_PROVIDER_KEY is None) and os.environ.get(
+    "HERMES_REQUIRE"
+) != "1":
     pytestmark = [
         pytest.mark.hermes,
         pytest.mark.skip(
@@ -253,12 +253,16 @@ def test_successful_run_completes_with_configured_model(adapter: HermesApiAdapte
     acceptance = adapter.dispatch(envelope)
     deadline = time.monotonic() + 120
     status = adapter.get_run(acceptance.runtime_reference)
-    while status.get("status") not in {
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-    } and time.monotonic() < deadline:
+    while (
+        status.get("status")
+        not in {
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }
+        and time.monotonic() < deadline
+    ):
         time.sleep(1)
         status = adapter.get_run(acceptance.runtime_reference)
     assert status.get("status") == "completed"
@@ -293,12 +297,16 @@ def test_cancellation_is_observed_when_runtime_is_active(adapter: HermesApiAdapt
             raise
     deadline = time.monotonic() + 45
     status = adapter.get_run(acceptance.runtime_reference)
-    while status.get("status") not in {
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-    } and time.monotonic() < deadline:
+    while (
+        status.get("status")
+        not in {
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }
+        and time.monotonic() < deadline
+    ):
         time.sleep(1)
         status = adapter.get_run(acceptance.runtime_reference)
     assert status.get("status") in {
@@ -399,12 +407,16 @@ def test_control_plane_timeout_stops_real_runtime(
 
     deadline = time.monotonic() + 60
     status = adapter.get_run(runtime_reference)
-    while status.get("status") not in {
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-    } and time.monotonic() < deadline:
+    while (
+        status.get("status")
+        not in {
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }
+        and time.monotonic() < deadline
+    ):
         time.sleep(1)
         status = adapter.get_run(runtime_reference)
     assert status.get("status") in {"cancelled", "interrupted"}

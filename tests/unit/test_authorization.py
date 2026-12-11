@@ -229,9 +229,7 @@ def test_policy_administration_requires_authorized_admin() -> None:
         target_actor_id="operator",
     )
     assert store.grants == [("operator", project_id, ExecutionOperation.REQUEST)]
-    assert store.policies == [
-        (project_id, ExecutionOperation.REQUEST, frozenset({"repo.read"}))
-    ]
+    assert store.policies == [(project_id, ExecutionOperation.REQUEST, frozenset({"repo.read"}))]
 
 
 def test_service_identity_and_runtime_report_are_not_actor_authorization() -> None:
