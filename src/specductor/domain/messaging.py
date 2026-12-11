@@ -9,7 +9,6 @@ actor or grant authorization.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,14 +19,77 @@ from uuid import UUID
 from specductor.domain.actor import ActorContext
 from specductor.domain.errors import InvalidActorContextError, InvalidEnvelopeError
 from specductor.domain.ids import new_uuid7
+from specductor.domain.redaction import contains_sensitive_key, redact_value
 
 SUPPORTED_SCHEMA_MAJOR = 1
 
-_SENSITIVE_KEY = re.compile(
-    r"(password|passwd|secret|token|credential|api[_-]?key|private[_-]?key"
-    r"|access[_-]?key|client[_-]?secret|bearer)",
-    re.IGNORECASE,
+_RUNTIME_EVENT_FIELDS = frozenset(
+    {
+        "attempt",
+        "sequence",
+        "reason",
+        "result",
+        "evidence",
+        "runtime_reference",
+        "source",
+        "timeout_id",
+        "cancellation_id",
+        "status",
+        "observed_at",
+        "deadline_at",
+    }
 )
+_EVIDENCE_FIELDS = frozenset(
+    {
+        "kind",
+        "reference",
+        "operation",
+        "description",
+        "execution_id",
+        "attempt",
+        "correlation_id",
+        "runtime_report_id",
+    }
+)
+_MINIMIZED_EVIDENCE_FIELDS = frozenset({"kind", "reference", "operation", "description"})
+_MINIMIZED_EVENT_FIELDS = _RUNTIME_EVENT_FIELDS
+_MESSAGE_FIELDS: Mapping[str, frozenset[str]] = {
+    "execution.requested": frozenset(
+        {
+            "execution_id",
+            "project_id",
+            "repository_id",
+            "association_id",
+            "workspace_reference",
+            "requested_operation",
+            "objective",
+            "specification_reference",
+            "authorized_capabilities",
+            "timeout_seconds",
+            "approval_requirements",
+            "correlation_id",
+            "tracing_id",
+            "attempt",
+            "expected_response_seconds",
+            "schema_version",
+        }
+    ),
+    "execution.cancellation.requested": frozenset({"attempt", "reason", "cancellation_id"}),
+    "execution.timeout.requested": frozenset({"attempt", "reason", "timeout_id"}),
+    "workspace.cleanup.requested": frozenset({"workspace_reference"}),
+    "approval.resolved": frozenset({"approval_id", "decision"}),
+    "audit.event": frozenset(
+        {
+            "entity_type",
+            "entity_id",
+            "action",
+            "outcome",
+            "phase",
+            "occurred_at",
+            "metadata",
+        }
+    ),
+}
 
 
 class MessageKind(StrEnum):
@@ -49,15 +111,82 @@ def is_supported_schema(schema_version: int) -> bool:
 
 
 def contains_sensitive_data(value: object) -> bool:
-    """Return whether a payload contains a key that looks sensitive."""
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if _SENSITIVE_KEY.search(str(key)) or contains_sensitive_data(item):
-                return True
-        return False
-    if isinstance(value, (list, tuple)):
-        return any(contains_sensitive_data(item) for item in value)
-    return False
+    """Return whether a payload contains a known sensitive field name."""
+    return contains_sensitive_key(value)
+
+
+def permitted_payload(message_type: str, payload: Mapping[str, Any]) -> dict[str, object]:
+    """Return payload fields permitted for the message type with redacted values."""
+    allowed = _allowed_fields(message_type)
+    sanitized: dict[str, object] = {}
+    for key, value in payload.items():
+        if key not in allowed:
+            continue
+        if key == "evidence":
+            sanitized[key] = _sanitize_evidence(value)
+        else:
+            sanitized[key] = redact_value(value)
+    return sanitized
+
+
+def minimize_event_payload(payload: Mapping[str, object]) -> dict[str, object]:
+    """Return only the event payload data needed for execution diagnostics."""
+    minimized: dict[str, object] = {}
+    for key, value in payload.items():
+        if key not in _MINIMIZED_EVENT_FIELDS:
+            continue
+        if key == "evidence":
+            minimized[key] = _minimize_evidence(value)
+        else:
+            minimized[key] = redact_value(value)
+    return minimized
+
+
+def _allowed_fields(message_type: str) -> frozenset[str]:
+    if message_type in _MESSAGE_FIELDS:
+        return _MESSAGE_FIELDS[message_type]
+    if message_type.startswith(("execution.", "session.", "connection.", "message.", "stream.")):
+        return _RUNTIME_EVENT_FIELDS
+    if message_type.startswith("approval."):
+        return _MESSAGE_FIELDS["approval.resolved"]
+    if message_type.startswith("workspace.cleanup."):
+        return _MESSAGE_FIELDS["workspace.cleanup.requested"]
+    return frozenset()
+
+
+def _sanitize_evidence(value: object) -> object:
+    if not isinstance(value, (list, tuple)):
+        return redact_value(value)
+    sanitized: list[object] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            sanitized.append(redact_value(item))
+            continue
+        sanitized.append(
+            {
+                key: redact_value(item_value)
+                for key, item_value in item.items()
+                if key in _EVIDENCE_FIELDS
+            }
+        )
+    return sanitized
+
+
+def _minimize_evidence(value: object) -> object:
+    if not isinstance(value, (list, tuple)):
+        return redact_value(value)
+    minimized: list[object] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            continue
+        minimized.append(
+            {
+                key: redact_value(item_value)
+                for key, item_value in item.items()
+                if key in _MINIMIZED_EVIDENCE_FIELDS
+            }
+        )
+    return minimized
 
 
 def _isoformat(value: datetime) -> str:
@@ -139,6 +268,11 @@ class OperationEnvelope:
             raise InvalidEnvelopeError("published_at must be timezone-aware")
         if contains_sensitive_data(self.payload):
             raise InvalidEnvelopeError("message payload must not contain sensitive data")
+        object.__setattr__(
+            self,
+            "payload",
+            permitted_payload(self.message_type, self.payload),
+        )
 
     @property
     def supported(self) -> bool:

@@ -13,6 +13,7 @@ from specductor.domain.execution import (
     EvidenceReference,
     Execution,
     ExecutionContract,
+    ExecutionEvent,
     ExecutionState,
     PlatformEventType,
     RecoveryDecision,
@@ -20,6 +21,7 @@ from specductor.domain.execution import (
     state_for_event,
 )
 from specductor.domain.ids import new_uuid7
+from specductor.domain.redaction import REDACTED
 
 
 def actor() -> ActorContext:
@@ -173,3 +175,31 @@ def test_contract_timestamps_are_timezone_aware() -> None:
     assert value.updated_at.tzinfo is not None
     assert value.updated_at.tzinfo == UTC
     assert isinstance(datetime.now(UTC), datetime)
+
+
+def test_execution_event_payload_is_redacted_and_minimized() -> None:
+    event = ExecutionEvent(
+        execution_id=new_uuid7(),
+        attempt=1,
+        event_type="connection.opened",
+        payload={
+            "sequence": 1,
+            "result": "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "unneeded": "drop",
+            "evidence": [
+                {
+                    "kind": "artifact",
+                    "reference": "artifact-1",
+                    "operation": "deliver",
+                    "execution_id": "drop-me",
+                }
+            ],
+        },
+    )
+
+    assert event.payload["sequence"] == 1
+    assert event.payload["result"] == REDACTED
+    assert "unneeded" not in event.payload
+    assert event.payload["evidence"] == [
+        {"kind": "artifact", "reference": "artifact-1", "operation": "deliver"}
+    ]

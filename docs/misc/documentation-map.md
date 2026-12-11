@@ -38,6 +38,7 @@ Normative behavior lives in OpenSpec specifications; this map only routes docume
 | Hermes runtime homologation | `docs/misc/hermes-homologation.md` | Pinned orchestration-runtime version and per-capability verification evidence | Runtime protocol implementation, execution state, or broker configuration |
 | RabbitMQ messaging validation | `docs/misc/rabbitmq-validation.md` | Local broker provenance, topology, retry/dead-letter behavior, test commands, and real-broker evidence | Application messaging contracts, execution state, or authorization policy |
 | Messaging-backed orchestration | `docs/misc/orchestration-messaging.md` | Application command/event wiring, transaction boundaries, runtime-reference persistence, and the application/transport/runtime responsibility split | Broker topology or real-broker evidence, execution state ownership, or authorization policy |
+| Messaging data safety and Inbox retention | `docs/misc/messaging-data-safety.md` | Permitted message fields, minimization, bounded redaction limits, producer responsibilities, special-path idempotency, and Inbox retention | Broker topology, execution lifecycle semantics, or audit record ownership |
 
 ## Ownership rules
 

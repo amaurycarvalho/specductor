@@ -22,6 +22,7 @@ from specductor.domain.errors import (
     InvalidExecutionTransitionError,
 )
 from specductor.domain.ids import new_uuid7
+from specductor.domain.messaging import minimize_event_payload
 
 EXECUTION_CONTRACT_VERSION = 1
 PLATFORM_EVENT_SCHEMA_VERSION = 1
@@ -682,3 +683,4 @@ class ExecutionEvent:
             raise InvalidExecutionError("event sequence must not be negative")
         if self.occurred_at.tzinfo is None:
             raise InvalidExecutionError("event occurred_at must be timezone-aware")
+        object.__setattr__(self, "payload", minimize_event_payload(self.payload))

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -125,6 +125,12 @@ class SqlAlchemyInboxStore:
     def count(self) -> int:
         statement = select(InboxMessageModel.message_id)
         return len(list(self._session.scalars(statement)))
+
+    def cleanup_processed(self, before: datetime) -> int:
+        statement = delete(InboxMessageModel).where(InboxMessageModel.processed_at < before)
+        result = self._session.execute(statement)
+        self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
 def _to_outbox_model(record: OutboxRecord) -> OutboxMessageModel:

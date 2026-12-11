@@ -38,6 +38,7 @@ from specductor.domain.messaging import (
     OutboxStatus,
     new_envelope,
 )
+from specductor.domain.redaction import redact_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +172,7 @@ class OutboxPublisher:
                     record,
                     status=OutboxStatus.DEAD_LETTERED if exhausted else OutboxStatus.FAILED,
                     attempts=attempts,
-                    last_error=str(error),
+                    last_error=redact_text(str(error)),
                     next_attempt_at=None
                     if exhausted
                     else now + timedelta(seconds=self._retry_delay * attempts),
@@ -234,25 +235,17 @@ class InboxProcessor:
         for delivery in self._broker.consume(queue, limit):
             message = delivery.message
             if not message.supported:
-                self._inbox.record(
-                    InboxRecord(
-                        message_id=message.message_id,
-                        consumer=f"{consumer}:unsupported-schema",
-                    )
+                self._record_special_delivery(
+                    delivery,
+                    f"{consumer}:unsupported-schema",
                 )
-                self._inbox.commit()
-                self._broker.reject(delivery, requeue=False)
                 processed.append(delivery)
                 continue
             if not self._security.can_consume(self._consumer, message):
-                self._inbox.record(
-                    InboxRecord(
-                        message_id=message.message_id,
-                        consumer=f"{consumer}:unauthorized",
-                    )
+                self._record_special_delivery(
+                    delivery,
+                    f"{consumer}:unauthorized",
                 )
-                self._inbox.commit()
-                self._broker.reject(delivery, requeue=False)
                 processed.append(delivery)
                 continue
             if self._inbox.contains(message.message_id, consumer):
@@ -279,6 +272,70 @@ class InboxProcessor:
             self._broker.acknowledge(delivery)
             processed.append(delivery)
         return processed
+
+    def _record_special_delivery(
+        self,
+        delivery: BrokerDelivery,
+        consumer: str,
+    ) -> None:
+        recorded = self._inbox.record(
+            InboxRecord(
+                message_id=delivery.message.message_id,
+                consumer=consumer,
+            )
+        )
+        self._inbox.commit()
+        if recorded:
+            self._broker.reject(delivery, requeue=False)
+        else:
+            self._broker.acknowledge(delivery)
+
+
+DEFAULT_INBOX_RETENTION_SECONDS = 30 * 24 * 60 * 60
+MINIMUM_INBOX_RETENTION_SECONDS = 24 * 60 * 60
+
+
+@dataclass(frozen=True, slots=True)
+class InboxRetentionPolicy:
+    """Retain replay-protection records longer than any delivery retry window."""
+
+    retention_seconds: int = DEFAULT_INBOX_RETENTION_SECONDS
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.retention_seconds, int)
+            or self.retention_seconds < MINIMUM_INBOX_RETENTION_SECONDS
+        ):
+            raise ValueError(
+                f"Inbox retention must be at least {MINIMUM_INBOX_RETENTION_SECONDS} seconds"
+            )
+
+    def cutoff(self, now: datetime) -> datetime:
+        """Return the oldest Inbox processed time that remains protected."""
+        return now - timedelta(seconds=self.retention_seconds)
+
+
+class InboxCleanupService:
+    """Remove only Inbox records older than the configured retention window."""
+
+    def __init__(
+        self,
+        inbox: InboxStore,
+        policy: InboxRetentionPolicy | None = None,
+    ) -> None:
+        self._inbox = inbox
+        self._policy = policy or InboxRetentionPolicy()
+
+    def cleanup(self, now: datetime | None = None) -> int:
+        """Delete expired Inbox records and return the number removed."""
+        cutoff = self._policy.cutoff(now or datetime.now(UTC))
+        try:
+            removed = self._inbox.cleanup_processed(cutoff)
+            self._inbox.commit()
+        except Exception:
+            self._inbox.rollback()
+            raise
+        return removed
 
 
 @dataclass(frozen=True, slots=True)

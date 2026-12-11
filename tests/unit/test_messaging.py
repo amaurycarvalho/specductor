@@ -17,9 +17,11 @@ from specductor.domain.messaging import (
     MessageKind,
     OperationEnvelope,
     is_supported_schema,
+    minimize_event_payload,
     new_envelope,
     schema_major,
 )
+from specductor.domain.redaction import REDACTED
 
 
 def actor(actor_type: ActorType = ActorType.HUMAN) -> ActorContext:
@@ -71,6 +73,71 @@ def test_from_mapping_requires_mandatory_envelope_fields() -> None:
 def test_payload_rejects_sensitive_data() -> None:
     with pytest.raises(InvalidEnvelopeError):
         envelope(payload={"client_secret": "value"})
+
+
+def test_unpermitted_payload_fields_are_removed() -> None:
+    message = envelope(
+        message_type="execution.completed",
+        kind=MessageKind.EVENT,
+        payload={
+            "result": "ok",
+            "actor_id": "spoofed",
+            "policy_capabilities": ["host.root"],
+        },
+    )
+
+    assert message.payload == {"result": "ok"}
+
+
+def test_sensitive_values_are_redacted() -> None:
+    message = envelope(
+        message_type="execution.completed",
+        payload={
+            "result": "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "reason": "completed",
+        },
+    )
+
+    assert message.payload["result"] == REDACTED
+    assert message.payload["reason"] == "completed"
+
+
+def test_event_payload_minimization_drops_unneeded_identity_fields() -> None:
+    minimized = minimize_event_payload(
+        {
+            "attempt": 1,
+            "sequence": 2,
+            "reason": "done",
+            "result": "ok",
+            "evidence": [
+                {
+                    "kind": "artifact",
+                    "reference": "artifact-1",
+                    "operation": "deliver",
+                    "description": "build output",
+                    "execution_id": "execution-1",
+                    "attempt": 1,
+                    "correlation_id": "correlation-1",
+                    "runtime_report_id": "report-1",
+                    "unneeded": "drop",
+                }
+            ],
+            "unneeded": "drop",
+        }
+    )
+
+    assert minimized["sequence"] == 2
+    assert minimized["reason"] == "done"
+    assert minimized["result"] == "ok"
+    assert "unneeded" not in minimized
+    assert minimized["evidence"] == [
+        {
+            "kind": "artifact",
+            "reference": "artifact-1",
+            "operation": "deliver",
+            "description": "build output",
+        }
+    ]
 
 
 def test_schema_versioning_and_support() -> None:

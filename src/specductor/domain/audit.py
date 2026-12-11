@@ -11,29 +11,22 @@ before a record is stored, and credentials must be referenced, never recorded.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import cast
 from uuid import UUID
 
 from specductor.domain.actor import ActorContext
 from specductor.domain.errors import InvalidAuditEventError
 from specductor.domain.ids import new_uuid7
+from specductor.domain.redaction import REDACTED, redact_metadata, redact_text
+
+__all__ = ("REDACTED",)
 
 AUDIT_RETENTION_CLASS = "audit_records"
 ACCOUNTABILITY_ACTION = "accountability.failure"
 AUDIT_QUERY_ACTION = "audit.query"
-
-REDACTED = "[REDACTED]"
-
-_SENSITIVE_KEY = re.compile(
-    r"(password|passwd|secret|token|credential|api[_-]?key|private[_-]?key"
-    r"|access[_-]?key|client[_-]?secret|bearer)",
-    re.IGNORECASE,
-)
 
 
 class AuditOutcome(StrEnum):
@@ -50,24 +43,6 @@ class AuditPhase(StrEnum):
     ACCEPTANCE = "acceptance"
     TRANSITION = "transition"
     OUTCOME = "outcome"
-
-
-def redact_value(value: object) -> object:
-    """Return a copy of a metadata value with sensitive keys redacted."""
-    if isinstance(value, Mapping):
-        redacted: dict[str, object] = {}
-        for key, item in value.items():
-            text_key = str(key)
-            redacted[text_key] = REDACTED if _SENSITIVE_KEY.search(text_key) else redact_value(item)
-        return redacted
-    if isinstance(value, (list, tuple)):
-        return [redact_value(item) for item in value]
-    return value
-
-
-def redact_metadata(metadata: Mapping[str, object]) -> dict[str, object]:
-    """Return a redacted copy of structured audit metadata."""
-    return cast("dict[str, object]", redact_value(metadata))
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +80,8 @@ class AuditEvent:
             raise InvalidAuditEventError("metadata must be a mapping")
         if self.failure_context is not None and not isinstance(self.failure_context, str):
             raise InvalidAuditEventError("failure_context must be a string")
+        if self.failure_context is not None:
+            object.__setattr__(self, "failure_context", redact_text(self.failure_context))
         object.__setattr__(self, "metadata", redact_metadata(self.metadata))
 
     @property

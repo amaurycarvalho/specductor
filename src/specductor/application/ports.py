@@ -372,6 +372,9 @@ class InboxStore(Protocol):
     def count(self) -> int:
         """Return the number of recorded Inbox messages."""
 
+    def cleanup_processed(self, before: datetime) -> int:
+        """Remove processed Inbox records older than the supplied instant."""
+
 
 class ProfileStore(Protocol):
     """Persistence port for immutable configuration profile versions."""
