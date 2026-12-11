@@ -72,6 +72,7 @@ class RecordingOrchestrationAdapter:
         self.cancelled: list[tuple[object, int]] = []
         self.events: list[RuntimeEvent] = []
         self.approvals: list[tuple[object, int, str]] = []
+        self.approval_resolutions: list[dict[str, object]] = []
         self.recoveries: list[tuple[object, int]] = []
 
     def translate_dispatch(self, envelope: DispatchEnvelope) -> TranslatedDispatch:
@@ -106,6 +107,27 @@ class RecordingOrchestrationAdapter:
 
     def request_approval(self, execution_id: object, attempt: int, operation: str) -> None:
         self.approvals.append((execution_id, attempt, operation))
+
+    def resolve_approval(
+        self,
+        *,
+        execution_id: object,
+        attempt: int,
+        operation: str,
+        approval_id: object,
+        granted: bool,
+        reason: str,
+    ) -> None:
+        self.approval_resolutions.append(
+            {
+                "execution_id": execution_id,
+                "attempt": attempt,
+                "operation": operation,
+                "approval_id": approval_id,
+                "granted": granted,
+                "reason": reason,
+            }
+        )
 
     def deliver_event(self, event: RuntimeEvent) -> None:
         self.events.append(event)

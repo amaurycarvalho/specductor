@@ -218,6 +218,18 @@ class OrchestrationPort(Protocol):
     def request_approval(self, execution_id: UUID, attempt: int, operation: str) -> None:
         """Request a runtime approval through a verified capability."""
 
+    def resolve_approval(
+        self,
+        *,
+        execution_id: UUID,
+        attempt: int,
+        operation: str,
+        approval_id: UUID,
+        granted: bool,
+        reason: str,
+    ) -> None:
+        """Return only a persisted human approval decision to the runtime."""
+
     def deliver_event(self, event: RuntimeEvent) -> None:
         """Deliver a runtime event through a verified capability."""
 
@@ -270,6 +282,19 @@ class HermesCandidateAdapter:
         self._require_transport(CANCELLATION_CAPABILITY)
 
     def request_approval(self, execution_id: UUID, attempt: int, operation: str) -> None:
+        """Fail closed unless runtime approvals are homologated."""
+        self._require_transport(APPROVAL_CAPABILITY)
+
+    def resolve_approval(
+        self,
+        *,
+        execution_id: UUID,
+        attempt: int,
+        operation: str,
+        approval_id: UUID,
+        granted: bool,
+        reason: str,
+    ) -> None:
         """Fail closed unless runtime approvals are homologated."""
         self._require_transport(APPROVAL_CAPABILITY)
 

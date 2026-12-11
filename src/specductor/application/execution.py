@@ -23,25 +23,31 @@ from specductor.application.ports import (
     ProjectEligibilityPort,
 )
 from specductor.domain.actor import ActorContext, ActorType
-from specductor.domain.audit import AuditEvent, AuditOutcome
+from specductor.domain.audit import AuditEvent, AuditOutcome, AuditPhase
 from specductor.domain.authorization import (
     ExecutionAuthorizationDecision,
     ExecutionOperation,
 )
 from specductor.domain.errors import (
+    ApprovalAlreadyResolvedError,
     ApprovalNotFoundError,
+    ApprovalRequiredError,
+    ApprovalTargetNotEligibleError,
     CapabilityDeniedError,
     ExecutionAuthorizationDeniedError,
     ExecutionNotEligibleError,
     ExecutionNotFoundError,
     InvalidActorContextError,
+    InvalidEvidenceError,
     InvalidExecutionIdentityError,
     MissingExecutionEventSequenceError,
     SelfApprovalError,
 )
 from specductor.domain.execution import (
     ApprovalRequest,
+    ApprovalStatus,
     DispatchEnvelope,
+    EvidenceReference,
     Execution,
     ExecutionContract,
     ExecutionEvent,
@@ -49,6 +55,7 @@ from specductor.domain.execution import (
     ExecutionState,
     PlatformEventType,
     RecoveryDecision,
+    is_terminal,
     map_runtime_event,
     state_for_event,
 )
@@ -60,6 +67,7 @@ from specductor.domain.messaging import (
     OutboxRecord,
     new_envelope,
 )
+from specductor.integration.orchestration import OrchestrationPort
 
 EXECUTION_ACCEPTANCE_ACTION = "execution.acceptance"
 EXECUTION_TRANSITION_ACTION = "execution.transition"
@@ -154,6 +162,9 @@ class DecideApprovalCommand:
     approval_id: UUID
     grant: bool
     reason: str
+    execution_id: UUID | None = None
+    attempt: int | None = None
+    operation: str | None = None
 
 
 class ExecutionService:
@@ -168,6 +179,7 @@ class ExecutionService:
         audit: AuditService,
         eligibility: ProjectEligibilityPort,
         authorizer: ExecutionAuthorizer | None = None,
+        orchestration: OrchestrationPort | None = None,
     ) -> None:
         self._executions = executions
         self._approvals = approvals
@@ -176,6 +188,7 @@ class ExecutionService:
         self._audit = audit
         self._eligibility = eligibility
         self._authorizer = authorizer or DenyAllExecutionAuthorizer()
+        self._orchestration = orchestration
 
     def request_execution(self, command: RequestExecutionCommand) -> Execution:
         actor = _require_actor(command.actor)
@@ -186,6 +199,7 @@ class ExecutionService:
             operation=ExecutionOperation.REQUEST,
             target=str(command.project_id),
             entity_id=command.project_id,
+            entity_type="project",
             audit_action=EXECUTION_ACCEPTANCE_ACTION,
             correlation_id=correlation_id,
             requested_capabilities=command.requested_capabilities,
@@ -202,6 +216,7 @@ class ExecutionService:
                 lifecycle=eligibility.lifecycle.value,
                 operation=ExecutionOperation.REQUEST.value,
                 target=str(command.project_id),
+                entity_type="project",
             )
             self._executions.commit()
             raise ExecutionNotEligibleError(
@@ -229,23 +244,24 @@ class ExecutionService:
             correlation_id=correlation_id,
             requesting_actor=actor,
         )
-        execution = Execution(contract=contract)
-        execution = execution.transition_to(ExecutionState.AUTHORIZED)
+        received = Execution(contract=contract)
         now = _now()
-        message = self._dispatch_message(execution, actor, now)
         try:
-            self._executions.add_execution(execution)
+            self._executions.add_execution(received)
             self._executions.add_session(
                 ExecutionSession(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    state=execution.state,
+                    execution_id=received.id,
+                    attempt=received.attempt,
+                    state=received.state,
                 )
             )
-            self._outbox.add(OutboxRecord(message=message))
+            authorized = received.transition_to(ExecutionState.AUTHORIZED, now=now)
+            self._executions.save_execution(authorized)
+            self._sync_session(authorized)
+            self._outbox.add(OutboxRecord(message=self._dispatch_message(authorized, actor, now)))
             self._audit_decision(
                 actor,
-                execution.id,
+                authorized.id,
                 EXECUTION_ACCEPTANCE_ACTION,
                 AuditOutcome.SUCCESS,
                 correlation_id,
@@ -255,7 +271,7 @@ class ExecutionService:
         except Exception:
             self._executions.rollback()
             raise
-        return execution
+        return replace(authorized, version=authorized.version + 1)
 
     def report_event(self, command: ReportExecutionEventCommand) -> Execution:
         actor, execution, platform_event = self._prepare_event(command)
@@ -322,11 +338,20 @@ class ExecutionService:
             return self._record_diagnostic(execution, command, platform_event.value)
 
         target = state_for_event(platform_event)
+        evidence = self._evidence_for(command, execution)
+        if target in {ExecutionState.SUCCEEDED, ExecutionState.FAILED} and not evidence:
+            raise InvalidEvidenceError(
+                "successful and failed terminal outcomes require correlated evidence"
+            )
+        if target is ExecutionState.SUCCEEDED:
+            self._ensure_required_approvals(execution)
         updated = execution.transition_to(
             target,
             now=_now(),
             failure_reason=_failure_reason(platform_event, command.payload),
         )
+        if evidence:
+            updated = updated.with_evidence(*evidence)
         self._executions.save_execution(updated)
         self._executions.add_event(
             ExecutionEvent(
@@ -480,6 +505,8 @@ class ExecutionService:
                 EXECUTION_APPROVAL_ACTION,
                 AuditOutcome.DENIED,
                 None,
+                entity_type="execution",
+                phase=AuditPhase.TRANSITION,
                 reason="uncorrelated approval request",
             )
             self._executions.commit()
@@ -506,10 +533,12 @@ class ExecutionService:
             self._approvals.add(approval)
             self._audit_decision(
                 actor,
-                execution.id,
+                approval.id,
                 EXECUTION_APPROVAL_ACTION,
                 AuditOutcome.SUCCESS,
                 execution.contract.correlation_id,
+                entity_type="approval",
+                phase=AuditPhase.ACCEPTANCE,
                 approval_id=str(approval.id),
                 operation=command.operation,
                 request_only=True,
@@ -524,40 +553,101 @@ class ExecutionService:
         actor = _require_actor(command.actor)
         approval = self._approvals.get(command.approval_id)
         if approval is None:
-            raise ApprovalNotFoundError(command.approval_id)
-        if actor.actor_id == approval.requested_by.actor_id:
             self._audit_decision(
                 actor,
-                approval.execution_id,
+                command.approval_id,
                 EXECUTION_APPROVAL_ACTION,
                 AuditOutcome.DENIED,
                 None,
-                approval_id=str(approval.id),
-                reason="self-approval",
+                entity_type="approval",
+                phase=AuditPhase.TRANSITION,
+                approval_id=str(command.approval_id),
+                reason="uncorrelated approval decision",
             )
             self._executions.commit()
+            raise ApprovalNotFoundError(command.approval_id)
+
+        execution = self._executions.get_execution(approval.execution_id)
+        if execution is None:
+            self._audit_decision(
+                actor,
+                approval.id,
+                EXECUTION_APPROVAL_ACTION,
+                AuditOutcome.DENIED,
+                None,
+                entity_type="approval",
+                phase=AuditPhase.TRANSITION,
+                approval_id=str(approval.id),
+                reason="approval execution not found",
+            )
+            self._executions.commit()
+            raise ExecutionNotFoundError(approval.execution_id)
+
+        correlation_id = execution.contract.correlation_id
+        if (
+            (command.execution_id is not None and command.execution_id != execution.id)
+            or (command.attempt is not None and command.attempt != execution.attempt)
+            or (command.operation is not None and command.operation != approval.operation)
+        ):
+            self._record_approval_denial(
+                actor,
+                approval,
+                correlation_id,
+                reason="approval decision does not match the persisted binding",
+            )
+            raise InvalidExecutionIdentityError(
+                "approval decision does not match the persisted binding"
+            )
+
+        if is_terminal(execution.state):
+            self._record_approval_denial(
+                actor,
+                approval,
+                correlation_id,
+                reason="approval decision targets a terminal execution",
+            )
+            raise ApprovalTargetNotEligibleError(approval.id, execution.id)
+
+        if actor.actor_id == approval.requested_by.actor_id:
+            self._record_approval_denial(
+                actor,
+                approval,
+                correlation_id,
+                reason="self-approval",
+            )
             raise SelfApprovalError(actor.actor_id)
+
         if actor.actor_type is not ActorType.HUMAN:
             self._record_authorization_denial(
                 actor=actor,
-                entity_id=approval.execution_id,
+                entity_id=approval.id,
+                entity_type="approval",
                 audit_action=EXECUTION_APPROVAL_ACTION,
-                correlation_id=None,
+                correlation_id=correlation_id,
                 operation=ExecutionOperation.APPROVAL_DECIDE,
                 target=str(approval.id),
                 reason="approval decision requires a human actor",
             )
             raise InvalidActorContextError("approval decisions require a human actor")
 
-        execution = self._load(approval.execution_id)
+        if approval.status is not ApprovalStatus.PENDING:
+            self._record_approval_denial(
+                actor,
+                approval,
+                correlation_id,
+                reason="approval decision is already resolved",
+            )
+            raise ApprovalAlreadyResolvedError(approval.id)
+
         self._authorize(
             actor=actor,
             project_id=execution.project_id,
             operation=ExecutionOperation.APPROVAL_DECIDE,
             target=str(approval.id),
-            entity_id=execution.id,
+            entity_id=approval.id,
+            entity_type="approval",
             audit_action=EXECUTION_APPROVAL_ACTION,
-            correlation_id=execution.contract.correlation_id,
+            correlation_id=correlation_id,
         )
         decided = (
             approval.grant(actor, command.reason, now=_now())
@@ -568,10 +658,11 @@ class ExecutionService:
             self._approvals.save(decided)
             self._audit_decision(
                 actor,
-                approval.execution_id,
+                approval.id,
                 EXECUTION_APPROVAL_ACTION,
                 AuditOutcome.SUCCESS,
-                None,
+                correlation_id,
+                entity_type="approval",
                 approval_id=str(approval.id),
                 approval_outcome=decided.status.value,
                 reason=command.reason,
@@ -580,7 +671,51 @@ class ExecutionService:
         except Exception:
             self._executions.rollback()
             raise
+
+        if self._orchestration is not None:
+            try:
+                self._orchestration.resolve_approval(
+                    execution_id=execution.id,
+                    attempt=approval.attempt,
+                    operation=approval.operation,
+                    approval_id=approval.id,
+                    granted=decided.status is ApprovalStatus.GRANTED,
+                    reason=command.reason,
+                )
+            except Exception:
+                self._audit_decision(
+                    actor,
+                    approval.id,
+                    EXECUTION_APPROVAL_ACTION,
+                    AuditOutcome.FAILURE,
+                    correlation_id,
+                    entity_type="approval",
+                    phase=AuditPhase.TRANSITION,
+                    reason="approval response delivery failed",
+                )
+                self._executions.commit()
         return decided
+
+    def _record_approval_denial(
+        self,
+        actor: ActorContext,
+        approval: ApprovalRequest,
+        correlation_id: UUID,
+        *,
+        reason: str,
+    ) -> None:
+        self._audit_decision(
+            actor,
+            approval.id,
+            EXECUTION_APPROVAL_ACTION,
+            AuditOutcome.DENIED,
+            correlation_id,
+            entity_type="approval",
+            phase=AuditPhase.TRANSITION,
+            approval_id=str(approval.id),
+            reason=reason,
+        )
+        self._executions.commit()
 
     def _record_diagnostic(
         self,
@@ -615,6 +750,7 @@ class ExecutionService:
         correlation_id: UUID | None,
         requested_capabilities: frozenset[str] = frozenset(),
         commit_denial: bool = True,
+        entity_type: str = "execution",
     ) -> ExecutionAuthorizationDecision:
         decision = self._authorizer.authorize(
             actor=actor,
@@ -636,6 +772,7 @@ class ExecutionService:
                 target=target,
                 reason="missing or mismatched trusted decision",
                 commit=commit_denial,
+                entity_type=entity_type,
             )
             raise ExecutionAuthorizationDeniedError(actor.actor_id, operation, target)
 
@@ -651,6 +788,7 @@ class ExecutionService:
                 reason="capability denied",
                 capabilities=sorted(denied),
                 commit=commit_denial,
+                entity_type=entity_type,
             )
             raise CapabilityDeniedError(denied)
         return decision
@@ -666,20 +804,26 @@ class ExecutionService:
         target: str,
         reason: str,
         commit: bool = True,
+        entity_type: str = "execution",
         **metadata: object,
     ) -> None:
         try:
-            self._audit_decision(
-                actor,
-                entity_id,
-                operation.value,
-                AuditOutcome.DENIED,
-                correlation_id,
-                audit_action=audit_action,
-                operation=operation.value,
-                target=target,
-                reason=reason,
-                **metadata,
+            self._audit.record(
+                AuditEvent(
+                    entity_type=entity_type,
+                    entity_id=str(entity_id),
+                    action=operation.value,
+                    actor=actor,
+                    correlation_id=correlation_id or new_uuid7(),
+                    outcome=AuditOutcome.DENIED,
+                    metadata={
+                        "audit_action": audit_action,
+                        "operation": operation.value,
+                        "target": target,
+                        "reason": reason,
+                        **dict(metadata),
+                    },
+                )
             )
             if commit:
                 self._executions.commit()
@@ -709,6 +853,42 @@ class ExecutionService:
             return PlatformEventType(name)
         except ValueError:
             return map_runtime_event(name)
+
+    def _evidence_for(
+        self, command: ReportExecutionEventCommand, execution: Execution
+    ) -> tuple[EvidenceReference, ...]:
+        raw = command.payload.get("evidence")
+        if raw is None:
+            return ()
+        if not isinstance(raw, (list, tuple)):
+            raise InvalidEvidenceError("evidence must be a list")
+        evidence: list[EvidenceReference] = []
+        for item in raw:
+            if not isinstance(item, Mapping):
+                raise InvalidEvidenceError("each evidence entry must be a mapping")
+            evidence.append(
+                EvidenceReference.from_mapping(
+                    item,
+                    execution_id=execution.id,
+                    attempt=execution.attempt,
+                    correlation_id=execution.contract.correlation_id,
+                    runtime_report_id=command.message_id,
+                )
+            )
+        return tuple(evidence)
+
+    def _ensure_required_approvals(self, execution: Execution) -> None:
+        requirements = execution.contract.approval_requirements
+        if not requirements:
+            return
+        granted = {
+            approval.operation
+            for approval in self._approvals.list_for_execution(execution.id)
+            if approval.attempt == execution.attempt and approval.status is ApprovalStatus.GRANTED
+        }
+        missing = requirements - granted
+        if missing:
+            raise ApprovalRequiredError(execution.id, frozenset(missing))
 
     def _is_stale(self, execution: Execution, sequence: int) -> bool:
         if sequence <= 0:
@@ -752,16 +932,19 @@ class ExecutionService:
         action: str,
         outcome: AuditOutcome,
         correlation_id: UUID | None,
+        entity_type: str = "execution",
+        phase: AuditPhase = AuditPhase.OUTCOME,
         **metadata: object,
     ) -> None:
         self._audit.record(
             AuditEvent(
-                entity_type="execution",
+                entity_type=entity_type,
                 entity_id=str(entity_id),
                 action=action,
                 actor=actor,
                 correlation_id=correlation_id or new_uuid7(),
                 outcome=outcome,
+                phase=phase,
                 metadata=metadata,
             )
         )

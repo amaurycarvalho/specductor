@@ -98,6 +98,17 @@ def test_unverified_runtime_controls_fail_closed() -> None:
             APPROVAL_CAPABILITY,
             lambda: adapter.request_approval(envelope.execution_id, 1, "deliver"),
         ),
+        (
+            APPROVAL_CAPABILITY,
+            lambda: adapter.resolve_approval(
+                execution_id=envelope.execution_id,
+                attempt=envelope.attempt,
+                operation="deliver",
+                approval_id=new_uuid7(),
+                granted=True,
+                reason="reviewed",
+            ),
+        ),
         (EVENT_DELIVERY_CAPABILITY, lambda: adapter.deliver_event(event)),
         (RECOVERY_CAPABILITY, lambda: adapter.recover(envelope.execution_id, 1)),
     ):

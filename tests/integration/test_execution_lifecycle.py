@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
-from tests.support import AllowAllExecutionAuthorizer
+from tests.support import AllowAllExecutionAuthorizer, RecordingOrchestrationAdapter
 
 from specductor.application.audit import AuditService
 from specductor.application.configuration_profile import ProfileRegistry
@@ -43,14 +43,22 @@ from specductor.domain.configuration_profile import (
     ProfileType,
 )
 from specductor.domain.errors import (
+    ApprovalAlreadyResolvedError,
+    ApprovalNotFoundError,
+    ApprovalRequiredError,
+    ApprovalTargetNotEligibleError,
     CapabilityDeniedError,
     ExecutionNotEligibleError,
     ExecutionNotFoundError,
+    InvalidEvidenceError,
     InvalidExecutionIdentityError,
     SelfApprovalError,
 )
 from specductor.domain.execution import (
     ApprovalStatus,
+    Execution,
+    ExecutionContract,
+    ExecutionSession,
     ExecutionState,
     RecoveryDecision,
 )
@@ -122,6 +130,7 @@ def request_command(
     project_id,
     *,
     requested_capabilities: frozenset[str] = frozenset({"repo.read"}),
+    approval_requirements: frozenset[str] = frozenset(),
     correlation_id=None,
 ) -> RequestExecutionCommand:
     return RequestExecutionCommand(
@@ -133,9 +142,17 @@ def request_command(
         specification_reference="spec-1",
         requested_capabilities=requested_capabilities,
         timeout_seconds=600,
-        approval_requirements=frozenset({"deliver"}),
+        approval_requirements=approval_requirements,
         correlation_id=correlation_id,
     )
+
+
+def evidence_payload(
+    *,
+    operation: str = "implement-change",
+    reference: str = "evidence-1",
+) -> list[dict[str, object]]:
+    return [{"kind": "artifact", "reference": reference, "operation": operation}]
 
 
 @pytest.fixture()
@@ -350,19 +367,28 @@ def test_status_events_transition_and_duplicates_are_idempotent(
             sequence=2,
         )
     )
+    completed_message_id = new_uuid7()
     completed = service.report_event(
         ReportExecutionEventCommand(
             actor=actor(),
-            message_id=new_uuid7(),
+            message_id=completed_message_id,
             execution_id=execution.id,
             attempt=execution.attempt,
             event_name="execution.completed",
             correlation_id=execution.contract.correlation_id,
             sequence=3,
+            payload={"evidence": evidence_payload()},
         )
     )
     assert running.state is ExecutionState.RUNNING
     assert completed.state is ExecutionState.SUCCEEDED
+    assert completed.evidence
+    assert completed.evidence[0].runtime_report_id == completed_message_id
+    assert completed.evidence[0].execution_id == execution.id
+    assert completed.evidence[0].correlation_id == execution.contract.correlation_id
+    persisted = executions.get_execution(execution.id)
+    assert persisted is not None
+    assert persisted.evidence == completed.evidence
 
 
 def test_reports_reject_unknown_execution_and_mismatched_attempt(
@@ -497,6 +523,7 @@ def test_approval_round_trip_rejects_self_approval(
     session: Session,
     project_service: ProjectRegistrationService,
     service: ExecutionService,
+    approvals: SqlAlchemyApprovalStore,
 ) -> None:
     project = project_service.register(register_command())
     execution = service.request_execution(request_command(project.id))
@@ -522,7 +549,16 @@ def test_approval_round_trip_rejects_self_approval(
             )
         )
     denials = audit_records(session, "execution.approval")
-    assert any(record.outcome is AuditOutcome.DENIED for record in denials)
+    assert any(
+        record.outcome is AuditOutcome.DENIED
+        and record.correlation_id == execution.contract.correlation_id
+        and record.entity_type == "approval"
+        and record.entity_id == str(approval.id)
+        for record in denials
+    )
+    pending = approvals.get(approval.id)
+    assert pending is not None
+    assert pending.status is ApprovalStatus.PENDING
 
     decided = service.decide_approval(
         DecideApprovalCommand(
@@ -904,3 +940,530 @@ def test_durable_handoff_enqueues_audit_and_obligations_atomically(
     assert records[audit_record.message_id].message.message_type == "audit.event"
     assert records[obligation.message_id].message.message_type == "workspace.cleanup.requested"
     assert records[audit_record.message_id].message.correlation_id == event.correlation_id
+
+
+def test_terminal_completion_requires_correlated_evidence(
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+    executions: SqlAlchemyExecutionStore,
+) -> None:
+    project = project_service.register(register_command())
+    execution = service.request_execution(request_command(project.id))
+    service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            event_name="execution.provisioning",
+            correlation_id=execution.contract.correlation_id,
+            sequence=1,
+        )
+    )
+    service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            event_name="execution.started",
+            correlation_id=execution.contract.correlation_id,
+            sequence=2,
+        )
+    )
+
+    with pytest.raises(InvalidEvidenceError):
+        service.report_event(
+            ReportExecutionEventCommand(
+                actor=actor(),
+                message_id=new_uuid7(),
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_name="execution.completed",
+                correlation_id=execution.contract.correlation_id,
+                sequence=3,
+            )
+        )
+    with pytest.raises(InvalidEvidenceError):
+        service.report_event(
+            ReportExecutionEventCommand(
+                actor=actor(),
+                message_id=new_uuid7(),
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_name="execution.failed",
+                correlation_id=execution.contract.correlation_id,
+                sequence=3,
+            )
+        )
+    with pytest.raises(InvalidEvidenceError):
+        service.report_event(
+            ReportExecutionEventCommand(
+                actor=actor(),
+                message_id=new_uuid7(),
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_name="execution.completed",
+                correlation_id=execution.contract.correlation_id,
+                sequence=3,
+                payload={
+                    "evidence": [
+                        {"kind": "artifact", "reference": "", "operation": "implement-change"}
+                    ]
+                },
+            )
+        )
+
+    current = executions.get_execution(execution.id)
+    assert current is not None
+    assert current.state is ExecutionState.RUNNING
+    assert len(executions.events_for_execution(execution.id)) == 2
+
+
+def test_failure_and_rejection_record_evidence(
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+) -> None:
+    project = project_service.register(register_command())
+    failed_execution = service.request_execution(request_command(project.id))
+    failed = service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=failed_execution.id,
+            attempt=failed_execution.attempt,
+            event_name="execution.failed",
+            correlation_id=failed_execution.contract.correlation_id,
+            sequence=1,
+            payload={"reason": "runtime failed", "evidence": evidence_payload()},
+        )
+    )
+    assert failed.state is ExecutionState.FAILED
+    assert failed.failure_reason == "runtime failed"
+    assert failed.evidence
+
+    rejected_execution = service.request_execution(request_command(project.id))
+    rejected = service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=rejected_execution.id,
+            attempt=rejected_execution.attempt,
+            event_name="execution.rejected",
+            correlation_id=rejected_execution.contract.correlation_id,
+            sequence=1,
+            payload={"reason": "runtime refused", "evidence": evidence_payload()},
+        )
+    )
+    assert rejected.state is ExecutionState.FAILED
+    assert rejected.failure_reason == "runtime refused"
+    assert rejected.evidence
+
+
+def test_received_execution_transitions_to_failure(
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+    executions: SqlAlchemyExecutionStore,
+) -> None:
+    project = project_service.register(register_command())
+    association = project_service.require_primary_association(project.id)
+    contract = ExecutionContract(
+        execution_id=new_uuid7(),
+        project_id=project.id,
+        repository_id=association.repository_id,
+        association_id=association.id,
+        workspace_reference="workspace-1",
+        specification_reference="spec-1",
+        objective="Received failure test",
+        requested_operation="implement-change",
+        authorized_capabilities=frozenset({"repo.read"}),
+        timeout_seconds=600,
+        approval_requirements=frozenset(),
+        correlation_id=new_uuid7(),
+        requesting_actor=actor(),
+    )
+    received = Execution(contract=contract, state=ExecutionState.RECEIVED)
+    executions.add_execution(received)
+    executions.add_session(
+        ExecutionSession(
+            execution_id=received.id,
+            attempt=received.attempt,
+            state=received.state,
+        )
+    )
+    executions.commit()
+
+    failed = service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=received.id,
+            attempt=received.attempt,
+            event_name="execution.failed",
+            correlation_id=contract.correlation_id,
+            sequence=1,
+            payload={"reason": "received failure", "evidence": evidence_payload()},
+        )
+    )
+
+    assert failed.state is ExecutionState.FAILED
+    persisted = executions.get_execution(received.id)
+    assert persisted is not None
+    assert persisted.state is ExecutionState.FAILED
+
+
+def test_request_persists_received_before_authorized(
+    session: Session,
+    project_service: ProjectRegistrationService,
+    approvals: SqlAlchemyApprovalStore,
+    outbox: SqlAlchemyOutboxStore,
+    inbox: SqlAlchemyInboxStore,
+    audit: AuditService,
+) -> None:
+    class RecordingExecutionStore(SqlAlchemyExecutionStore):
+        def __init__(self, session: Session) -> None:
+            super().__init__(session)
+            self.added_states: list[ExecutionState] = []
+            self.saved_states: list[ExecutionState] = []
+
+        def add_execution(self, execution: Execution) -> None:
+            self.added_states.append(execution.state)
+            super().add_execution(execution)
+
+        def save_execution(self, execution: Execution) -> None:
+            self.saved_states.append(execution.state)
+            super().save_execution(execution)
+
+    executions = RecordingExecutionStore(session)
+    service = ExecutionService(
+        executions,
+        approvals,
+        outbox,
+        inbox,
+        audit,
+        project_service,
+        AllowAllExecutionAuthorizer(),
+    )
+    project = project_service.register(register_command())
+
+    execution = service.request_execution(request_command(project.id))
+
+    assert executions.added_states == [ExecutionState.RECEIVED]
+    assert executions.saved_states == [ExecutionState.AUTHORIZED]
+    persisted = executions.get_execution(execution.id)
+    assert persisted is not None
+    assert persisted.state is ExecutionState.AUTHORIZED
+    assert persisted.version == 2
+
+
+def test_completion_requires_a_granted_approval(
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+    executions: SqlAlchemyExecutionStore,
+) -> None:
+    project = project_service.register(register_command())
+    execution = service.request_execution(
+        request_command(project.id, approval_requirements=frozenset({"deliver"}))
+    )
+    service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            event_name="execution.provisioning",
+            correlation_id=execution.contract.correlation_id,
+            sequence=1,
+        )
+    )
+    service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            event_name="execution.started",
+            correlation_id=execution.contract.correlation_id,
+            sequence=2,
+        )
+    )
+
+    with pytest.raises(ApprovalRequiredError):
+        service.report_event(
+            ReportExecutionEventCommand(
+                actor=actor(),
+                message_id=new_uuid7(),
+                execution_id=execution.id,
+                attempt=execution.attempt,
+                event_name="execution.completed",
+                correlation_id=execution.contract.correlation_id,
+                sequence=3,
+                payload={"evidence": evidence_payload(operation="deliver")},
+            )
+        )
+    current = executions.get_execution(execution.id)
+    assert current is not None
+    assert current.state is ExecutionState.RUNNING
+
+    runtime_actor = actor("runtime-1", ActorType.SERVICE)
+    approval = service.request_approval(
+        RequestApprovalCommand(
+            actor=runtime_actor,
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            operation="deliver",
+        )
+    )
+    service.decide_approval(
+        DecideApprovalCommand(
+            actor=actor(),
+            approval_id=approval.id,
+            grant=True,
+            reason="reviewed",
+        )
+    )
+    completed = service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            event_name="execution.completed",
+            correlation_id=execution.contract.correlation_id,
+            sequence=3,
+            payload={"evidence": evidence_payload(operation="deliver")},
+        )
+    )
+
+    assert completed.state is ExecutionState.SUCCEEDED
+
+
+def test_authorized_approval_response_uses_persisted_decision(
+    session: Session,
+    project_service: ProjectRegistrationService,
+    executions: SqlAlchemyExecutionStore,
+    approvals: SqlAlchemyApprovalStore,
+    outbox: SqlAlchemyOutboxStore,
+    inbox: SqlAlchemyInboxStore,
+    audit: AuditService,
+) -> None:
+    adapter = RecordingOrchestrationAdapter()
+    service = ExecutionService(
+        executions,
+        approvals,
+        outbox,
+        inbox,
+        audit,
+        project_service,
+        AllowAllExecutionAuthorizer(),
+        adapter,
+    )
+    project = project_service.register(register_command())
+    execution = service.request_execution(request_command(project.id))
+    runtime_actor = actor("runtime-1", ActorType.SERVICE)
+    approval = service.request_approval(
+        RequestApprovalCommand(
+            actor=runtime_actor,
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            operation="deliver",
+        )
+    )
+
+    assert approval.status is ApprovalStatus.PENDING
+    assert adapter.approval_resolutions == []
+
+    decided = service.decide_approval(
+        DecideApprovalCommand(
+            actor=actor(),
+            approval_id=approval.id,
+            grant=True,
+            reason="reviewed",
+        )
+    )
+
+    assert decided.status is ApprovalStatus.GRANTED
+    assert adapter.approval_resolutions == [
+        {
+            "execution_id": execution.id,
+            "attempt": execution.attempt,
+            "operation": "deliver",
+            "approval_id": approval.id,
+            "granted": True,
+            "reason": "reviewed",
+        }
+    ]
+    records = audit_records(session, "execution.approval")
+    decision_record = next(
+        record
+        for record in records
+        if record.outcome is AuditOutcome.SUCCESS
+        and record.metadata.get("approval_outcome") == "granted"
+    )
+    assert decision_record.correlation_id == execution.contract.correlation_id
+    assert decision_record.entity_type == "approval"
+    assert decision_record.entity_id == str(approval.id)
+
+
+def test_approval_replay_and_terminal_decision_are_rejected(
+    session: Session,
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+    approvals: SqlAlchemyApprovalStore,
+) -> None:
+    project = project_service.register(register_command())
+    execution = service.request_execution(request_command(project.id))
+    runtime_actor = actor("runtime-1", ActorType.SERVICE)
+    approval = service.request_approval(
+        RequestApprovalCommand(
+            actor=runtime_actor,
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            operation="deliver",
+        )
+    )
+    service.decide_approval(
+        DecideApprovalCommand(
+            actor=actor(),
+            approval_id=approval.id,
+            grant=True,
+            reason="reviewed",
+        )
+    )
+
+    with pytest.raises(ApprovalAlreadyResolvedError):
+        service.decide_approval(
+            DecideApprovalCommand(
+                actor=actor(),
+                approval_id=approval.id,
+                grant=False,
+                reason="replay",
+            )
+        )
+    persisted = approvals.get(approval.id)
+    assert persisted is not None
+    assert persisted.status is ApprovalStatus.GRANTED
+
+    terminal_execution = service.request_execution(request_command(project.id))
+    terminal_approval = service.request_approval(
+        RequestApprovalCommand(
+            actor=runtime_actor,
+            execution_id=terminal_execution.id,
+            attempt=terminal_execution.attempt,
+            operation="deliver",
+        )
+    )
+    service.report_event(
+        ReportExecutionEventCommand(
+            actor=actor(),
+            message_id=new_uuid7(),
+            execution_id=terminal_execution.id,
+            attempt=terminal_execution.attempt,
+            event_name="execution.failed",
+            correlation_id=terminal_execution.contract.correlation_id,
+            sequence=1,
+            payload={"reason": "terminal", "evidence": evidence_payload()},
+        )
+    )
+    with pytest.raises(ApprovalTargetNotEligibleError):
+        service.decide_approval(
+            DecideApprovalCommand(
+                actor=actor(),
+                approval_id=terminal_approval.id,
+                grant=True,
+                reason="terminal decision",
+            )
+        )
+    pending = approvals.get(terminal_approval.id)
+    assert pending is not None
+    assert pending.status is ApprovalStatus.PENDING
+
+    denials = [
+        record
+        for record in audit_records(session, "execution.approval")
+        if record.outcome is AuditOutcome.DENIED
+        and record.correlation_id == execution.contract.correlation_id
+    ]
+    assert any(record.entity_type == "approval" for record in denials)
+
+
+def test_fabricated_and_mismatched_approval_decisions_are_rejected(
+    session: Session,
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+    approvals: SqlAlchemyApprovalStore,
+) -> None:
+    project = project_service.register(register_command())
+    execution = service.request_execution(request_command(project.id))
+    missing_id = new_uuid7()
+
+    with pytest.raises(ApprovalNotFoundError):
+        service.decide_approval(
+            DecideApprovalCommand(
+                actor=actor(),
+                approval_id=missing_id,
+                grant=True,
+                reason="fabricated",
+            )
+        )
+    missing_records = audit_records(session, "execution.approval")
+    assert any(
+        record.outcome is AuditOutcome.DENIED
+        and record.entity_type == "approval"
+        and record.entity_id == str(missing_id)
+        for record in missing_records
+    )
+
+    runtime_actor = actor("runtime-1", ActorType.SERVICE)
+    approval = service.request_approval(
+        RequestApprovalCommand(
+            actor=runtime_actor,
+            execution_id=execution.id,
+            attempt=execution.attempt,
+            operation="deliver",
+        )
+    )
+    with pytest.raises(InvalidExecutionIdentityError):
+        service.decide_approval(
+            DecideApprovalCommand(
+                actor=actor(),
+                approval_id=approval.id,
+                grant=True,
+                reason="wrong execution",
+                execution_id=new_uuid7(),
+            )
+        )
+    pending = approvals.get(approval.id)
+    assert pending is not None
+    assert pending.status is ApprovalStatus.PENDING
+    assert any(
+        record.outcome is AuditOutcome.DENIED
+        and record.entity_type == "approval"
+        and record.entity_id == str(approval.id)
+        and record.correlation_id == execution.contract.correlation_id
+        for record in audit_records(session, "execution.approval")
+    )
+
+
+def test_eligibility_denial_audit_uses_project_entity(
+    session: Session,
+    project_service: ProjectRegistrationService,
+    service: ExecutionService,
+) -> None:
+    project = project_service.register(register_command())
+    project_service.suspend(
+        SuspendProjectCommand(actor=actor(), project_id=project.id, reason="maintenance")
+    )
+    correlation_id = new_uuid7()
+
+    with pytest.raises(ExecutionNotEligibleError):
+        service.request_execution(request_command(project.id, correlation_id=correlation_id))
+
+    records = audit_records(session, "execution.acceptance")
+    denial = next(
+        record
+        for record in records
+        if record.correlation_id == correlation_id and record.outcome is AuditOutcome.DENIED
+    )
+    assert denial.entity_type == "project"
+    assert denial.entity_id == str(project.id)

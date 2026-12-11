@@ -3,9 +3,14 @@ from datetime import UTC, datetime
 import pytest
 
 from specductor.domain.actor import ActorContext, ActorType
-from specductor.domain.errors import InvalidExecutionError, InvalidExecutionTransitionError
+from specductor.domain.errors import (
+    InvalidEvidenceError,
+    InvalidExecutionError,
+    InvalidExecutionTransitionError,
+)
 from specductor.domain.execution import (
     DispatchEnvelope,
+    EvidenceReference,
     Execution,
     ExecutionContract,
     ExecutionState,
@@ -74,6 +79,44 @@ def test_dispatch_envelope_round_trips_and_rejects_missing_fields() -> None:
     del mapping["attempt"]
     with pytest.raises(InvalidExecutionError):
         DispatchEnvelope.from_mapping(mapping)
+
+
+def test_evidence_requires_trusted_report_correlation() -> None:
+    execution_value = execution(ExecutionState.AUTHORIZED)
+    values = {
+        "execution_id": execution_value.id,
+        "attempt": execution_value.attempt,
+        "correlation_id": execution_value.contract.correlation_id,
+        "runtime_report_id": new_uuid7(),
+    }
+    evidence = EvidenceReference.from_mapping(
+        {"kind": "artifact", "reference": "sha-1", "operation": "implement"},
+        **values,
+    )
+    assert evidence.execution_id == execution_value.id
+    assert evidence.runtime_report_id == values["runtime_report_id"]
+
+    with pytest.raises(InvalidEvidenceError):
+        EvidenceReference.from_mapping(
+            {
+                "kind": "artifact",
+                "reference": "sha-1",
+                "operation": "implement",
+                "execution_id": str(new_uuid7()),
+            },
+            **values,
+        )
+    with pytest.raises(InvalidEvidenceError):
+        EvidenceReference.from_mapping(
+            {"kind": "artifact", "reference": "", "operation": "implement"},
+            **values,
+        )
+
+
+def test_received_and_authorized_executions_can_fail() -> None:
+    assert execution().transition_to(ExecutionState.FAILED).state is ExecutionState.FAILED
+    authorized = execution(ExecutionState.AUTHORIZED)
+    assert authorized.transition_to(ExecutionState.FAILED).state is ExecutionState.FAILED
 
 
 def test_state_machine_allows_only_declared_transitions() -> None:

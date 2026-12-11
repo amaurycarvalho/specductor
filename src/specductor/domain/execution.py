@@ -17,6 +17,7 @@ from uuid import UUID
 from specductor.domain.actor import ActorContext, ActorType
 from specductor.domain.errors import (
     ApprovalAlreadyResolvedError,
+    InvalidEvidenceError,
     InvalidExecutionError,
     InvalidExecutionTransitionError,
 )
@@ -46,7 +47,12 @@ _TERMINAL_STATES = frozenset(
 _ALLOWED_TRANSITIONS: dict[ExecutionState, frozenset[ExecutionState]] = {
     ExecutionState.RECEIVED: frozenset({ExecutionState.AUTHORIZED, ExecutionState.FAILED}),
     ExecutionState.AUTHORIZED: frozenset(
-        {ExecutionState.PROVISIONING, ExecutionState.CANCELLED, ExecutionState.INTERRUPTED}
+        {
+            ExecutionState.PROVISIONING,
+            ExecutionState.FAILED,
+            ExecutionState.CANCELLED,
+            ExecutionState.INTERRUPTED,
+        }
     ),
     ExecutionState.PROVISIONING: frozenset(
         {
@@ -148,15 +154,89 @@ def state_for_event(event: PlatformEventType) -> ExecutionState:
 
 @dataclass(frozen=True, slots=True)
 class EvidenceReference:
-    """A non-secret reference to evidence produced or consumed by an execution."""
+    """A non-secret reference correlated with one governed runtime report."""
 
     kind: str
     reference: str
+    execution_id: UUID
+    attempt: int
+    operation: str
+    correlation_id: UUID
+    runtime_report_id: UUID
     description: str = ""
 
     def __post_init__(self) -> None:
-        if not self.kind.strip() or not self.reference.strip():
-            raise InvalidExecutionError("evidence kind and reference must not be empty")
+        for name in ("kind", "reference", "operation"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidExecutionError(f"evidence {name} must not be empty")
+        if not isinstance(self.execution_id, UUID):
+            raise InvalidExecutionError("evidence execution_id must be a UUID")
+        if not isinstance(self.attempt, int) or self.attempt < 1:
+            raise InvalidExecutionError("evidence attempt must be positive")
+        if not isinstance(self.correlation_id, UUID):
+            raise InvalidExecutionError("evidence correlation_id must be a UUID")
+        if not isinstance(self.runtime_report_id, UUID):
+            raise InvalidExecutionError("evidence runtime_report_id must be a UUID")
+
+    @classmethod
+    def from_mapping(
+        cls,
+        data: Mapping[str, object],
+        *,
+        execution_id: UUID,
+        attempt: int,
+        correlation_id: UUID,
+        runtime_report_id: UUID,
+    ) -> EvidenceReference:
+        """Validate report evidence and bind it to trusted report context."""
+        kind = data.get("kind")
+        reference = data.get("reference")
+        operation = data.get("operation")
+        description = data.get("description", "")
+        if not isinstance(kind, str) or not kind.strip():
+            raise InvalidEvidenceError("evidence kind must be a non-empty string")
+        if not isinstance(reference, str) or not reference.strip():
+            raise InvalidEvidenceError("evidence reference must be a non-empty string")
+        if not isinstance(operation, str) or not operation.strip():
+            raise InvalidEvidenceError("evidence operation must be a non-empty string")
+        if not isinstance(description, str):
+            raise InvalidEvidenceError("evidence description must be a string")
+        _reject_evidence_identity_mismatch(data, "execution_id", execution_id)
+        _reject_evidence_identity_mismatch(data, "attempt", attempt)
+        _reject_evidence_identity_mismatch(data, "correlation_id", correlation_id)
+        _reject_evidence_identity_mismatch(data, "runtime_report_id", runtime_report_id)
+        return cls(
+            kind=kind,
+            reference=reference,
+            execution_id=execution_id,
+            attempt=attempt,
+            operation=operation,
+            correlation_id=correlation_id,
+            runtime_report_id=runtime_report_id,
+            description=description,
+        )
+
+
+def _reject_evidence_identity_mismatch(
+    data: Mapping[str, object], name: str, expected: object
+) -> None:
+    value = data.get(name)
+    if value is None:
+        return
+    if isinstance(expected, UUID):
+        try:
+            actual: object = UUID(str(value))
+        except ValueError as error:
+            raise InvalidEvidenceError(f"evidence {name} must be a UUID") from error
+    elif isinstance(expected, int):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise InvalidEvidenceError(f"evidence {name} must be an integer")
+        actual = value
+    else:
+        actual = value
+    if actual != expected:
+        raise InvalidEvidenceError(f"evidence {name} does not match the runtime report")
 
 
 @dataclass(frozen=True, slots=True)

@@ -157,6 +157,32 @@ class InvalidExecutionError(DomainError):
     """Raised when an execution record violates an invariant."""
 
 
+class InvalidEvidenceError(DomainError):
+    """Raised when execution evidence is missing, malformed, or uncorrelated."""
+
+
+class ApprovalRequiredError(DomainError):
+    """Raised when a governed operation lacks a required granted approval."""
+
+    def __init__(self, execution_id: object, operations: object) -> None:
+        super().__init__(
+            f"Execution {execution_id!r} requires granted approvals for: {operations!r}"
+        )
+        self.execution_id = execution_id
+        self.operations = operations
+
+
+class ApprovalTargetNotEligibleError(DomainError):
+    """Raised when an approval decision targets a terminal or ineligible execution."""
+
+    def __init__(self, approval_id: object, execution_id: object) -> None:
+        super().__init__(
+            f"Approval {approval_id!r} cannot be decided for ineligible execution {execution_id!r}"
+        )
+        self.approval_id = approval_id
+        self.execution_id = execution_id
+
+
 class InvalidExecutionTransitionError(DomainError):
     """Raised when an execution lifecycle transition is not allowed."""
 
@@ -179,8 +205,7 @@ class ExecutionConcurrencyConflictError(DomainError):
 
     def __init__(self, execution_id: object, expected_version: int) -> None:
         super().__init__(
-            f"Execution concurrency conflict for {execution_id!r} "
-            f"at version {expected_version}"
+            f"Execution concurrency conflict for {execution_id!r} at version {expected_version}"
         )
         self.execution_id = execution_id
         self.expected_version = expected_version
@@ -191,8 +216,7 @@ class ApprovalConcurrencyConflictError(DomainError):
 
     def __init__(self, approval_id: object, expected_version: int) -> None:
         super().__init__(
-            f"Approval concurrency conflict for {approval_id!r} "
-            f"at version {expected_version}"
+            f"Approval concurrency conflict for {approval_id!r} at version {expected_version}"
         )
         self.approval_id = approval_id
         self.expected_version = expected_version

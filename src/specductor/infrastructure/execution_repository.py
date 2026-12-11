@@ -281,6 +281,11 @@ def _to_execution_domain(model: ExecutionRequestModel) -> Execution:
             EvidenceReference(
                 kind=str(item.get("kind", "")),
                 reference=str(item.get("reference", "")),
+                execution_id=model.id,
+                attempt=model.attempt,
+                operation=str(item.get("operation", model.requested_operation)),
+                correlation_id=model.correlation_id,
+                runtime_report_id=UUID(str(item.get("runtime_report_id", model.id))),
                 description=str(item.get("description", "")),
             )
             for item in model.evidence_json or []
@@ -399,5 +404,10 @@ def _evidence_to_mapping(evidence: EvidenceReference) -> dict[str, object]:
     return {
         "kind": evidence.kind,
         "reference": evidence.reference,
+        "execution_id": str(evidence.execution_id),
+        "attempt": evidence.attempt,
+        "operation": evidence.operation,
+        "correlation_id": str(evidence.correlation_id),
+        "runtime_report_id": str(evidence.runtime_report_id),
         "description": evidence.description,
     }
