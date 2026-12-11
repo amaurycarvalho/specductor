@@ -10,6 +10,7 @@ dependencies = [
     "alembic>=1.13",
     "uuid6>=2024.7.10",
     "pika>=1.5.1",
+    "httpx>=0.29.0",
 ]
 
 [dependency-groups]
@@ -49,4 +50,5 @@ testpaths = ["tests"]
 addopts = "-q"
 markers = [
     "rabbitmq: requires a real RabbitMQ broker and PostgreSQL",
+    "hermes: requires a real Hermes runtime and provider credentials",
 ]

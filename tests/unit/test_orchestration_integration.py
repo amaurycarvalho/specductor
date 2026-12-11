@@ -49,15 +49,28 @@ def runtime_event(envelope: DispatchEnvelope, name: str = "execution.completed")
     )
 
 
+def unverified_evidence() -> HomologationEvidence:
+    return HomologationEvidence(runtime="hermes-agent", version=PINNED_HERMES_VERSION)
+
+
 def test_homologation_excludes_unverified_capabilities() -> None:
     assert HOMOLOGATION.version == PINNED_HERMES_VERSION
-    assert HOMOLOGATION.verified_capabilities == frozenset()
-    assert DISPATCH_CAPABILITY in HOMOLOGATION.excluded_capabilities
-    assert "protocol.compatibility" in HOMOLOGATION.excluded_capabilities
+    assert HOMOLOGATION.verified_capabilities == frozenset(
+        {
+            DISPATCH_CAPABILITY,
+            "protocol.compatibility",
+            "authentication",
+            CANCELLATION_CAPABILITY,
+            EVENT_DELIVERY_CAPABILITY,
+        }
+    )
+    assert "session.behavior" in HOMOLOGATION.excluded_capabilities
+    assert APPROVAL_CAPABILITY in HOMOLOGATION.excluded_capabilities
+    assert RECOVERY_CAPABILITY in HOMOLOGATION.excluded_capabilities
 
 
 def test_unverified_dispatch_fails_closed_without_acceptance_or_reference() -> None:
-    adapter = HermesCandidateAdapter()
+    adapter = HermesCandidateAdapter(homologation=unverified_evidence())
     envelope = dispatch_envelope()
 
     with pytest.raises(UnsupportedRuntimeCapabilityError) as error:
@@ -88,7 +101,7 @@ def test_translation_only_path_does_not_claim_runtime_acceptance() -> None:
 
 
 def test_unverified_runtime_controls_fail_closed() -> None:
-    adapter = HermesCandidateAdapter()
+    adapter = HermesCandidateAdapter(homologation=unverified_evidence())
     envelope = dispatch_envelope()
     event = runtime_event(envelope)
 

@@ -199,3 +199,16 @@ fresh volumes produce `999:999 400`, as verified by
 Pika `1.5.1` emits a deprecation warning for `BlockingConnection`; the adapter's
 synchronous contract currently depends on it. This does not affect the verified
 behavior but should be revisited before a future Pika 2 upgrade.
+
+## Separation from Hermes homologation
+
+RabbitMQ validation is transport evidence for the Control Plane messaging
+contract. It is independent of Hermes runtime homologation in
+`docs/misc/hermes-homologation.md`.
+
+- RabbitMQ success does not prove Hermes communication, dispatch, sessions,
+  events, cancellation, approvals, or recovery.
+- Hermes success does not replace RabbitMQ topology, retry, dead-letter, or
+  restart evidence.
+- The real-broker and Hermes groups use separate markers, commands, credentials,
+  and result records.
