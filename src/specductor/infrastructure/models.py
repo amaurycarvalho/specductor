@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -161,6 +162,12 @@ class ProjectRepositoryAssociationModel(Base):
             postgresql_where=text("status = 'active' AND is_primary"),
         ),
         Index("ix_associations_project", "project_id"),
+        UniqueConstraint(
+            "id",
+            "project_id",
+            "repository_id",
+            name="uq_project_repository_associations_binding",
+        ),
     )
 
 
@@ -248,6 +255,7 @@ class ExecutionRequestModel(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     contract_version: Mapped[int] = mapped_column(Integer, nullable=False)
     correlation_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     tracing_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
@@ -274,6 +282,15 @@ class ExecutionRequestModel(Base):
         ),
         Index("ix_execution_requests_project", "project_id"),
         Index("ix_execution_requests_status", "status"),
+        ForeignKeyConstraint(
+            ["association_id", "project_id", "repository_id"],
+            [
+                "project_repository_associations.id",
+                "project_repository_associations.project_id",
+                "project_repository_associations.repository_id",
+            ],
+            name="fk_execution_requests_binding",
+        ),
     )
 
 
@@ -325,6 +342,14 @@ class ExecutionEventModel(Base):
         CheckConstraint("attempt >= 1", name="ck_execution_events_attempt"),
         CheckConstraint("sequence >= 0", name="ck_execution_events_sequence"),
         Index("ix_execution_events_execution", "execution_id", "attempt", "sequence"),
+        Index(
+            "uq_execution_events_sequence",
+            "execution_id",
+            "attempt",
+            "sequence",
+            unique=True,
+            postgresql_where=text("sequence > 0"),
+        ),
     )
 
 
@@ -340,6 +365,7 @@ class ApprovalRequestModel(Base):
     attempt: Mapped[int] = mapped_column(Integer, nullable=False)
     operation: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     self_approval_claimed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )

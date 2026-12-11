@@ -552,6 +552,7 @@ def test_runtime_report_requires_correlation_and_payload_cannot_grant_authority(
             attempt=execution.attempt,
             event_name="execution.provisioning",
             correlation_id=execution.contract.correlation_id,
+            sequence=1,
             payload={
                 "project_id": str(other.id),
                 "policy_capabilities": ["host.root"],

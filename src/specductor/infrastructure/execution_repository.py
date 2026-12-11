@@ -5,10 +5,14 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from specductor.domain.actor import ActorContext, ActorType
+from specductor.domain.errors import (
+    ApprovalConcurrencyConflictError,
+    ExecutionConcurrencyConflictError,
+)
 from specductor.domain.execution import (
     ApprovalRequest,
     ApprovalStatus,
@@ -45,15 +49,26 @@ class SqlAlchemyExecutionStore:
         self._session.flush()
 
     def save_execution(self, execution: Execution) -> None:
-        model = self._session.get(ExecutionRequestModel, execution.id)
-        if model is None:
-            raise KeyError(f"execution not found: {execution.id}")
-        model.status = execution.state.value
-        model.attempt = execution.attempt
-        model.updated_at = execution.updated_at
-        model.failure_reason = execution.failure_reason
-        model.cancellation_reason = execution.cancellation_reason
-        model.evidence_json = [_evidence_to_mapping(item) for item in execution.evidence]
+        statement = (
+            update(ExecutionRequestModel)
+            .where(
+                ExecutionRequestModel.id == execution.id,
+                ExecutionRequestModel.version == execution.version,
+            )
+            .values(
+                status=execution.state.value,
+                attempt=execution.attempt,
+                version=ExecutionRequestModel.version + 1,
+                updated_at=execution.updated_at,
+                failure_reason=execution.failure_reason,
+                cancellation_reason=execution.cancellation_reason,
+                evidence_json=[_evidence_to_mapping(item) for item in execution.evidence],
+            )
+            .execution_options(synchronize_session="fetch")
+        )
+        result = self._session.execute(statement)
+        if getattr(result, "rowcount", 0) != 1:
+            raise ExecutionConcurrencyConflictError(execution.id, execution.version)
         self._session.flush()
 
     def get_execution(self, execution_id: UUID) -> Execution | None:
@@ -123,19 +138,30 @@ class SqlAlchemyApprovalStore:
         self._session.flush()
 
     def save(self, approval: ApprovalRequest) -> None:
-        model = self._session.get(ApprovalRequestModel, approval.id)
-        if model is None:
-            raise KeyError(f"approval request not found: {approval.id}")
-        model.status = approval.status.value
-        model.decision_reason = approval.decision_reason
-        model.decided_at = approval.decided_at
         decided = approval.decided_by
-        model.decided_by_actor_id = None if decided is None else decided.actor_id
-        model.decided_by_actor_type = None if decided is None else decided.actor_type.value
-        model.decided_by_actor_source = None if decided is None else decided.actor_source
-        model.decided_by_authorization_context = (
-            None if decided is None else decided.authorization_context
+        statement = (
+            update(ApprovalRequestModel)
+            .where(
+                ApprovalRequestModel.id == approval.id,
+                ApprovalRequestModel.version == approval.version,
+            )
+            .values(
+                status=approval.status.value,
+                version=ApprovalRequestModel.version + 1,
+                decision_reason=approval.decision_reason,
+                decided_at=approval.decided_at,
+                decided_by_actor_id=None if decided is None else decided.actor_id,
+                decided_by_actor_type=None if decided is None else decided.actor_type.value,
+                decided_by_actor_source=None if decided is None else decided.actor_source,
+                decided_by_authorization_context=(
+                    None if decided is None else decided.authorization_context
+                ),
+            )
+            .execution_options(synchronize_session="fetch")
         )
+        result = self._session.execute(statement)
+        if getattr(result, "rowcount", 0) != 1:
+            raise ApprovalConcurrencyConflictError(approval.id, approval.version)
         self._session.flush()
 
     def get(self, approval_id: UUID) -> ApprovalRequest | None:
@@ -199,6 +225,7 @@ def _to_execution_model(execution: Execution) -> ExecutionRequestModel:
         timeout_seconds=contract.timeout_seconds,
         status=execution.state.value,
         attempt=execution.attempt,
+        version=execution.version,
         contract_version=contract.schema_version,
         correlation_id=contract.correlation_id,
         tracing_id=contract.tracing_id,
@@ -245,6 +272,7 @@ def _to_execution_domain(model: ExecutionRequestModel) -> Execution:
         contract=contract,
         state=ExecutionState(model.status),
         attempt=model.attempt,
+        version=model.version,
         created_at=model.created_at,
         updated_at=model.updated_at,
         failure_reason=model.failure_reason,
@@ -318,6 +346,7 @@ def _to_approval_model(approval: ApprovalRequest) -> ApprovalRequestModel:
         attempt=approval.attempt,
         operation=approval.operation,
         status=approval.status.value,
+        version=approval.version,
         self_approval_claimed=approval.self_approval_claimed,
         requested_by_actor_id=requester.actor_id,
         requested_by_actor_type=requester.actor_type.value,
@@ -358,6 +387,7 @@ def _to_approval_domain(model: ApprovalRequestModel) -> ApprovalRequest:
         requested_by=requester,
         self_approval_claimed=model.self_approval_claimed,
         status=ApprovalStatus(model.status),
+        version=model.version,
         created_at=model.created_at,
         decided_by=decided_by,
         decided_at=model.decided_at,

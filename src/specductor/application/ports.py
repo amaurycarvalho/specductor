@@ -366,8 +366,8 @@ class InboxStore(Protocol):
     def contains(self, message_id: UUID, consumer: str) -> bool:
         """Return whether a consumer already processed a message."""
 
-    def record(self, record: InboxRecord) -> None:
-        """Record a processed message in the current transaction."""
+    def record(self, record: InboxRecord) -> bool:
+        """Record a message atomically, returning False when it was already present."""
 
     def count(self) -> int:
         """Return the number of recorded Inbox messages."""

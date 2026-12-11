@@ -174,6 +174,38 @@ class ExecutionNotFoundError(DomainError):
         self.execution_id = execution_id
 
 
+class ExecutionConcurrencyConflictError(DomainError):
+    """Raised when an execution update is based on a stale version."""
+
+    def __init__(self, execution_id: object, expected_version: int) -> None:
+        super().__init__(
+            f"Execution concurrency conflict for {execution_id!r} "
+            f"at version {expected_version}"
+        )
+        self.execution_id = execution_id
+        self.expected_version = expected_version
+
+
+class ApprovalConcurrencyConflictError(DomainError):
+    """Raised when an approval decision is based on a stale version."""
+
+    def __init__(self, approval_id: object, expected_version: int) -> None:
+        super().__init__(
+            f"Approval concurrency conflict for {approval_id!r} "
+            f"at version {expected_version}"
+        )
+        self.approval_id = approval_id
+        self.expected_version = expected_version
+
+
+class MissingExecutionEventSequenceError(DomainError):
+    """Raised when a state-changing runtime event lacks ordering."""
+
+    def __init__(self, event_name: str) -> None:
+        super().__init__(f"State-changing execution event requires a sequence: {event_name!r}")
+        self.event_name = event_name
+
+
 class ExecutionNotEligibleError(DomainError):
     """Raised when project state does not permit a new execution."""
 

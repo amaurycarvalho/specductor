@@ -7,6 +7,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from specductor.domain.actor import ActorContext
@@ -106,15 +107,20 @@ class SqlAlchemyInboxStore:
         )
         return self._session.scalar(statement) is not None
 
-    def record(self, record: InboxRecord) -> None:
-        self._session.add(
-            InboxMessageModel(
+    def record(self, record: InboxRecord) -> bool:
+        statement = (
+            insert(InboxMessageModel)
+            .values(
                 message_id=record.message_id,
                 consumer=record.consumer,
                 processed_at=record.processed_at,
             )
+            .on_conflict_do_nothing(index_elements=["message_id", "consumer"])
+            .returning(InboxMessageModel.message_id)
         )
+        inserted = self._session.execute(statement).first() is not None
         self._session.flush()
+        return inserted
 
     def count(self) -> int:
         statement = select(InboxMessageModel.message_id)

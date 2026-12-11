@@ -260,7 +260,14 @@ class InboxProcessor:
                 continue
             try:
                 handler(message)
-                self._inbox.record(InboxRecord(message_id=message.message_id, consumer=consumer))
+                recorded = self._inbox.record(
+                    InboxRecord(message_id=message.message_id, consumer=consumer)
+                )
+                if not recorded:
+                    self._inbox.rollback()
+                    self._broker.acknowledge(delivery)
+                    processed.append(delivery)
+                    continue
                 self._inbox.commit()
             except Exception:
                 self._inbox.rollback()

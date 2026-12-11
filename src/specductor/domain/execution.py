@@ -215,6 +215,7 @@ class Execution:
     contract: ExecutionContract
     state: ExecutionState = ExecutionState.RECEIVED
     attempt: int = 1
+    version: int = 1
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     failure_reason: str | None = None
@@ -228,6 +229,8 @@ class Execution:
             raise InvalidExecutionError("state must be an ExecutionState")
         if not isinstance(self.attempt, int) or self.attempt < 1:
             raise InvalidExecutionError("attempt must be a positive integer")
+        if not isinstance(self.version, int) or self.version < 1:
+            raise InvalidExecutionError("version must be a positive integer")
         if self.created_at.tzinfo is None or self.updated_at.tzinfo is None:
             raise InvalidExecutionError("execution timestamps must be timezone-aware")
 
@@ -404,6 +407,7 @@ class ApprovalRequest:
     requested_by: ActorContext
     self_approval_claimed: bool = False
     status: ApprovalStatus = ApprovalStatus.PENDING
+    version: int = 1
     id: UUID = field(default_factory=new_uuid7)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     decided_by: ActorContext | None = None
@@ -417,6 +421,8 @@ class ApprovalRequest:
             raise InvalidExecutionError("approval requires an operation")
         if not isinstance(self.requested_by, ActorContext):
             raise InvalidExecutionError("approval requires a requesting actor context")
+        if not isinstance(self.version, int) or self.version < 1:
+            raise InvalidExecutionError("approval version must be a positive integer")
 
     def grant(
         self, actor: ActorContext, reason: str, *, now: datetime | None = None

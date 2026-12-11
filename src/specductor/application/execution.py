@@ -36,6 +36,7 @@ from specductor.domain.errors import (
     ExecutionNotFoundError,
     InvalidActorContextError,
     InvalidExecutionIdentityError,
+    MissingExecutionEventSequenceError,
     SelfApprovalError,
 )
 from specductor.domain.execution import (
@@ -276,33 +277,14 @@ class ExecutionService:
             return execution
 
         platform_event = self._resolve_platform_event(command.event_name)
+        if platform_event is not None and command.sequence <= 0:
+            raise MissingExecutionEventSequenceError(command.event_name)
+
         if platform_event is None:
-            self._executions.add_event(
-                ExecutionEvent(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    event_type=command.event_name,
-                    payload=dict(command.payload),
-                    diagnostic=True,
-                    sequence=command.sequence,
-                )
-            )
-            self._executions.commit()
-            return execution
+            return self._record_diagnostic(execution, command, command.event_name)
 
         if self._is_stale(execution, command.sequence):
-            self._executions.add_event(
-                ExecutionEvent(
-                    execution_id=execution.id,
-                    attempt=execution.attempt,
-                    event_type=platform_event.value,
-                    payload=dict(command.payload),
-                    diagnostic=True,
-                    sequence=command.sequence,
-                )
-            )
-            self._executions.commit()
-            return execution
+            return self._record_diagnostic(execution, command, platform_event.value)
 
         target = state_for_event(platform_event)
         updated = execution.transition_to(
@@ -311,7 +293,12 @@ class ExecutionService:
             failure_reason=_failure_reason(platform_event, command.payload),
         )
         try:
-            self._inbox.record(record=_inbox_record(command.message_id, "execution-events"))
+            recorded = self._inbox.record(
+                record=_inbox_record(command.message_id, "execution-events")
+            )
+            if not recorded:
+                self._executions.rollback()
+                return self._load(execution.id)
             self._executions.save_execution(updated)
             self._executions.add_event(
                 ExecutionEvent(
@@ -570,6 +557,35 @@ class ExecutionService:
             self._executions.rollback()
             raise
         return decided
+
+    def _record_diagnostic(
+        self,
+        execution: Execution,
+        command: ReportExecutionEventCommand,
+        event_type: str,
+    ) -> Execution:
+        try:
+            recorded = self._inbox.record(
+                record=_inbox_record(command.message_id, "execution-events")
+            )
+            if not recorded:
+                self._executions.rollback()
+                return self._load(execution.id)
+            self._executions.add_event(
+                ExecutionEvent(
+                    execution_id=execution.id,
+                    attempt=execution.attempt,
+                    event_type=event_type,
+                    payload=dict(command.payload),
+                    diagnostic=True,
+                    sequence=command.sequence,
+                )
+            )
+            self._executions.commit()
+        except Exception:
+            self._executions.rollback()
+            raise
+        return execution
 
     def _authorize(
         self,

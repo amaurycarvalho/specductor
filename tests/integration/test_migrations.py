@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 def test_alembic_head_is_applied(session: Session) -> None:
     version = session.execute(text("select version_num from alembic_version")).scalar_one()
-    assert version == "0006_execution_auth_policy"
+    assert version == "0007_concurrency_safety"
 
 
 def test_expected_tables_exist(session: Session) -> None:
@@ -74,3 +74,58 @@ def test_association_interval_check_constraint_exists(session: Session) -> None:
         )
     ).scalars()
     assert "ck_project_repository_associations_interval" in set(rows)
+
+
+def test_execution_and_approval_version_columns_exist(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select table_name, column_name from information_schema.columns "
+            "where table_name in ('execution_requests', 'approval_requests') "
+            "and column_name = 'version'"
+        )
+    )
+    assert {(row.table_name, row.column_name) for row in rows} == {
+        ("execution_requests", "version"),
+        ("approval_requests", "version"),
+    }
+
+
+def test_event_sequence_unique_index_exists(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select indexname, indexdef from pg_indexes "
+            "where tablename = 'execution_events' and indexname = 'uq_execution_events_sequence'"
+        )
+    )
+    index = rows.one()
+    assert "UNIQUE" in index.indexdef
+    assert "(execution_id, attempt, sequence)" in index.indexdef
+
+
+def test_execution_binding_constraint_exists(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select conname from pg_constraint "
+            "where conname in ("
+            "'fk_execution_requests_binding', "
+            "'uq_project_repository_associations_binding'"
+            ")"
+        )
+    ).scalars()
+    assert {
+        "fk_execution_requests_binding",
+        "uq_project_repository_associations_binding",
+    } <= set(rows)
+
+
+def test_terminal_state_triggers_exist(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select tgname from pg_trigger where not tgisinternal "
+            "and tgrelid in ('execution_requests'::regclass, 'approval_requests'::regclass)"
+        )
+    ).scalars()
+    assert {
+        "execution_requests_no_terminal_change",
+        "approval_requests_no_terminal_change",
+    } <= set(rows)
