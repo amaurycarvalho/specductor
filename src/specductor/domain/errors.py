@@ -59,6 +59,23 @@ class InvalidAssociationError(DomainError):
     """Raised when a project-repository association violates an invariant."""
 
 
+class AssociationConflictError(DomainError):
+    """Raised when an association write loses a database uniqueness race."""
+
+    def __init__(self, constraint: object) -> None:
+        super().__init__(
+            f"Association conflicts with an active-association constraint: {constraint!r}"
+        )
+        self.constraint = constraint
+
+
+class ClosedAssociationImmutableError(DomainError):
+    """Raised when a closed association is mutated in place."""
+
+    def __init__(self) -> None:
+        super().__init__("A closed project-repository association is immutable")
+
+
 class AssociationNotFoundError(DomainError):
     """Raised when a requested association does not exist."""
 

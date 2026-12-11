@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 def test_alembic_head_is_applied(session: Session) -> None:
     version = session.execute(text("select version_num from alembic_version")).scalar_one()
-    assert version == "0003_profile_registry"
+    assert version == "0004_association_integrity"
 
 
 def test_expected_tables_exist(session: Session) -> None:
@@ -55,3 +55,14 @@ def test_association_closed_history_trigger_exists(session: Session) -> None:
         )
     ).scalars()
     assert "project_repository_associations_no_reopen" in set(rows)
+
+
+def test_association_interval_check_constraint_exists(session: Session) -> None:
+    rows = session.execute(
+        text(
+            "select conname from pg_constraint "
+            "where conrelid = 'project_repository_associations'::regclass "
+            "and contype = 'c'"
+        )
+    ).scalars()
+    assert "ck_project_repository_associations_interval" in set(rows)

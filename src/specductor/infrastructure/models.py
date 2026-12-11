@@ -144,6 +144,10 @@ class ProjectRepositoryAssociationModel(Base):
             "OR (status = 'closed' AND ended_at IS NOT NULL)",
             name="ck_project_repository_associations_ended",
         ),
+        CheckConstraint(
+            "ended_at IS NULL OR ended_at >= began_at",
+            name="ck_project_repository_associations_interval",
+        ),
         Index(
             "uq_associations_active_repository",
             "repository_id",

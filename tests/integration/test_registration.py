@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from specductor.application.audit import AuditService
@@ -38,6 +38,7 @@ from specductor.domain.configuration_profile import (
 )
 from specductor.domain.errors import (
     ArchivedProjectReadOnlyError,
+    AssociationConflictError,
     DuplicateProjectSlugError,
     DuplicateRepositoryAssociationError,
     InvalidActorContextError,
@@ -368,28 +369,35 @@ def test_primary_promotion_breaks_ties_by_repository_id(
     assert service.require_primary_association(project.id).id == expected.id
 
 
-def test_closed_association_cannot_be_reopened_or_reparented(
+def test_database_allows_active_to_closed_transition_and_rejects_later_updates(
     session: Session, service: ProjectRegistrationService
 ) -> None:
     project = service.register(register_command())
     association = service.require_primary_association(project.id)
-    service.close_association(CloseAssociationCommand(actor=actor(), association_id=association.id))
 
-    with pytest.raises(DBAPIError):
-        session.execute(
-            update(ProjectRepositoryAssociationModel)
-            .where(ProjectRepositoryAssociationModel.id == association.id)
-            .values(status="active", ended_at=None)
-        )
-    session.rollback()
+    session.execute(
+        update(ProjectRepositoryAssociationModel)
+        .where(ProjectRepositoryAssociationModel.id == association.id)
+        .values(status="closed", ended_at=datetime.now(UTC))
+    )
+    session.commit()
 
-    with pytest.raises(DBAPIError):
-        session.execute(
-            update(ProjectRepositoryAssociationModel)
-            .where(ProjectRepositoryAssociationModel.id == association.id)
-            .values(project_id=new_uuid7())
-        )
-    session.rollback()
+    forbidden = (
+        {"status": "active", "ended_at": None},
+        {"began_at": datetime.now(UTC) - timedelta(days=1)},
+        {"ended_at": datetime.now(UTC) + timedelta(days=1)},
+        {"is_primary": True},
+        {"project_id": new_uuid7()},
+        {"repository_id": new_uuid7()},
+    )
+    for values in forbidden:
+        with pytest.raises(DBAPIError):
+            session.execute(
+                update(ProjectRepositoryAssociationModel)
+                .where(ProjectRepositoryAssociationModel.id == association.id)
+                .values(**values)
+            )
+        session.rollback()
 
 
 def test_database_rejects_two_active_owners(
@@ -399,7 +407,7 @@ def test_database_rejects_two_active_owners(
     second = service.register(register_command("other", external_id="2"))
     repository_id = service.require_primary_association(first.id).repository_id
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(AssociationConflictError):
         store.add_association(
             ProjectRepositoryAssociation(
                 project_id=second.id,
@@ -417,7 +425,7 @@ def test_database_rejects_two_active_primaries(
     project = service.register(register_command("acme", external_id="1"))
     repository = Repository(provider="github", external_id="2", locator="acme/second")
     store.add_repository(repository)
-    with pytest.raises(IntegrityError):
+    with pytest.raises(AssociationConflictError):
         store.add_association(
             ProjectRepositoryAssociation(
                 project_id=project.id,

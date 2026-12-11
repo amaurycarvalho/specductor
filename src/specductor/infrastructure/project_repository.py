@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from typing import NoReturn
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from specductor.domain.configuration_profile import (
@@ -14,9 +15,12 @@ from specductor.domain.configuration_profile import (
     ProfileType,
 )
 from specductor.domain.errors import (
+    AssociationConflictError,
     AssociationNotFoundError,
+    ClosedAssociationImmutableError,
     DuplicateProjectSlugError,
     DuplicateRepositoryIdentityError,
+    InvalidAssociationError,
     InvalidProjectError,
     ProjectNotFoundError,
 )
@@ -37,9 +41,24 @@ from specductor.infrastructure.models import (
     RepositoryModel,
 )
 
+_UNIQUE_ASSOCIATION_CONSTRAINTS = frozenset(
+    {"uq_associations_active_repository", "uq_associations_active_primary"}
+)
+_CHECK_ASSOCIATION_CONSTRAINTS = frozenset(
+    {
+        "ck_project_repository_associations_interval",
+        "ck_project_repository_associations_ended",
+    }
+)
+
 
 class SqlAlchemyProjectStore:
-    """Persist projects, repository identities, and associations."""
+    """Persist projects, repository identities, and associations.
+
+    PostgreSQL owns the active-association uniqueness indexes, the association
+    interval check, and the closed-row guard trigger. This store translates those
+    violations into domain errors; unrelated database errors are raised unchanged.
+    """
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -123,7 +142,10 @@ class SqlAlchemyProjectStore:
 
     def add_association(self, association: ProjectRepositoryAssociation) -> None:
         self._session.add(_to_association_model(association))
-        self._session.flush()
+        try:
+            self._session.flush()
+        except DBAPIError as error:
+            _translate_association_error(error)
 
     def save_association(self, association: ProjectRepositoryAssociation) -> None:
         model = self._session.get(ProjectRepositoryAssociationModel, association.id)
@@ -132,7 +154,10 @@ class SqlAlchemyProjectStore:
         model.status = association.status.value
         model.ended_at = association.ended_at
         model.is_primary = association.is_primary
-        self._session.flush()
+        try:
+            self._session.flush()
+        except DBAPIError as error:
+            _translate_association_error(error)
 
     def get_association(self, association_id: UUID) -> ProjectRepositoryAssociation | None:
         model = self._session.get(ProjectRepositoryAssociationModel, association_id)
@@ -228,6 +253,24 @@ def _to_repository_domain(model: RepositoryModel) -> Repository:
         default_branch=model.default_branch,
         metadata=model.metadata_json or {},
     )
+
+
+def _translate_association_error(error: DBAPIError) -> NoReturn:
+    origin = error.orig
+    sqlstate = getattr(origin, "sqlstate", None)
+    diagnostics = getattr(origin, "diag", None)
+    constraint = getattr(diagnostics, "constraint_name", None) if diagnostics is not None else None
+    message = (
+        getattr(diagnostics, "message_primary", None) if diagnostics is not None else None
+    ) or str(origin)
+
+    if sqlstate == "P0001" and "closed association is immutable" in message:
+        raise ClosedAssociationImmutableError() from error
+    if sqlstate == "23505" and constraint in _UNIQUE_ASSOCIATION_CONSTRAINTS:
+        raise AssociationConflictError(constraint) from error
+    if sqlstate == "23514" and constraint in _CHECK_ASSOCIATION_CONSTRAINTS:
+        raise InvalidAssociationError(message) from error
+    raise error
 
 
 def _to_association_model(
