@@ -21,5 +21,5 @@
 ## 4. Runtime evidence
 
 - [x] 4.1 Add fail-closed cancellation/timeout tests that do not require a real runtime.
-- [ ] 4.2 Add actual-runtime cancellation and timeout tests in the Hermes homologation group; verify observed behavior and limitations are recorded.
+- [x] 4.2 Add actual-runtime cancellation and timeout tests in the Hermes homologation group; verify observed behavior and limitations are recorded.
 - [x] 4.3 Run strict OpenSpec validation for this change.

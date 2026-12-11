@@ -2,9 +2,28 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from tests.orchestration_support import (
+    COMMAND_CONSUMER,
+    PUBLISHER,
+    actor,
+    build_harness,
+    messaging_policy,
+    register_project,
+)
 
+from specductor.application.execution import RequestExecutionCommand
+from specductor.application.messaging import InboxProcessor, OutboxPublisher
+from specductor.application.orchestration import (
+    ConsumerUnitOfWork,
+    ExecutionCommandConsumer,
+    ExecutionTerminationConsumer,
+)
+from specductor.domain.execution import ExecutionState
+from specductor.infrastructure.broker import InMemoryBroker
 from specductor.integration.orchestration import (
     CANCELLATION_CAPABILITY,
     COMPATIBILITY_CAPABILITY,
@@ -291,3 +310,105 @@ def test_cancellation_is_observed_when_runtime_is_active(adapter: HermesApiAdapt
 def test_approvals_remain_unverified() -> None:
     assert "approvals" not in HOMOLOGATION.verified_capabilities
     assert "approvals" in HOMOLOGATION.excluded_capabilities
+
+
+def _publish_pending(harness, broker: InMemoryBroker) -> None:
+    report = OutboxPublisher(
+        harness.outbox,
+        broker,
+        security=messaging_policy(),
+        publisher=PUBLISHER,
+    ).publish_pending()
+    assert report.published
+
+
+def _consume_commands(harness, broker: InMemoryBroker, consumer) -> None:
+    InboxProcessor(
+        harness.inbox,
+        broker,
+        security=messaging_policy(),
+        consumer=COMMAND_CONSUMER,
+    ).consume(
+        "specductor.execution.commands",
+        "execution-commands",
+        consumer.handle,
+    )
+
+
+def test_control_plane_timeout_stops_real_runtime(
+    adapter: HermesApiAdapter,
+    session,
+) -> None:
+    harness = build_harness(session)
+    project = register_project(harness)
+    execution = harness.service.request_execution(
+        RequestExecutionCommand(
+            actor=actor(),
+            project_id=project.id,
+            requested_operation="homologation-timeout",
+            objective=(
+                "Use the terminal to run the command `sleep 60`. "
+                "Do nothing else until it finishes, then reply DONE."
+            ),
+            workspace_reference="homologation-workspace",
+            specification_reference="homologation-spec",
+            requested_capabilities=frozenset(),
+            timeout_seconds=300,
+            approval_requirements=frozenset(),
+        )
+    )
+    broker = InMemoryBroker()
+    _publish_pending(harness, broker)
+    _consume_commands(
+        harness,
+        broker,
+        ExecutionCommandConsumer(
+            ConsumerUnitOfWork(harness.executions, harness.audit),
+            harness.authorizer,
+            adapter,
+        ),
+    )
+    sessions = harness.executions.sessions_for_execution(execution.id)
+    runtime_reference = sessions[0].runtime_reference
+    assert runtime_reference is not None
+    assert adapter.get_run(runtime_reference).get("status") in {
+        "queued",
+        "running",
+        "waiting_for_approval",
+    }
+
+    current = harness.executions.get_execution(execution.id)
+    assert current is not None
+    harness.executions.save_execution(
+        replace(current, deadline_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    harness.executions.commit()
+    timeout_report = harness.service.evaluate_timeouts(actor(), project.id)
+    assert execution.id in timeout_report.interrupted
+
+    _publish_pending(harness, broker)
+    _consume_commands(
+        harness,
+        broker,
+        ExecutionTerminationConsumer(
+            ConsumerUnitOfWork(harness.executions, harness.audit),
+            harness.authorizer,
+            adapter,
+        ),
+    )
+
+    deadline = time.monotonic() + 60
+    status = adapter.get_run(runtime_reference)
+    while status.get("status") not in {
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+    } and time.monotonic() < deadline:
+        time.sleep(1)
+        status = adapter.get_run(runtime_reference)
+    assert status.get("status") in {"cancelled", "interrupted"}
+
+    persisted = harness.executions.get_execution(execution.id)
+    assert persisted is not None
+    assert persisted.state is ExecutionState.INTERRUPTED

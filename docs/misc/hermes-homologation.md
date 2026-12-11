@@ -193,7 +193,7 @@ Three dimensions are reported separately:
 | Recovery | Partially verified | Hermes restarted and the runtime group passed afterward; restart during an active execution and uncertain-outcome replay remain unverified. |
 | Isolation | Verified | Container has only the `specductor-hermes-data` volume, only `specductor-hermes-bridge`, `no-new-privileges`, and no Docker socket. `docker top` shows the Hermes gateway and supervisors running as UID 10000; only the s6 init/supervision parents run as root. |
 | Credential redaction | Verified for adapter and startup logs | Adapter errors use bounded redaction; startup logs contained no credential values. Runtime workload logs were not exhaustively inspected. |
-| Timeout authority | Control Plane verified | Timeout decisions remain in the Control Plane; actual Hermes timeout behavior not exercised. |
+| Timeout authority | Verified | Control Plane deadline evaluation interrupted the execution and dispatched runtime stop; the actual Hermes run reached terminal `cancelled`. |
 
 ## Actual-runtime test group
 
@@ -204,6 +204,7 @@ Three dimensions are reported separately:
 - dispatch with a real run identifier and idempotent replay;
 - status and SSE event access and translation;
 - cancellation attempt and terminal-status observation;
+- Control Plane timeout evaluation followed by actual runtime stop;
 - approval capability remaining unverified.
 
 Observed on 2026-12-11 with Gemini:
@@ -213,7 +214,7 @@ make hermes-ready
 {"health": "ok", "model": "gemini-3.5-flash-lite", "readiness": "ok", "runtime": "hermes-agent"}
 
 make hermes-test
-7 passed, 304 deselected
+8 passed, 304 deselected
 ```
 
 Successful turn:
@@ -234,6 +235,15 @@ Observed status: running -> cancelled
 Terminal output: Stopped before this turn started.
 ```
 
+Control Plane timeout:
+
+```text
+Persisted deadline expired
+Control Plane execution state: interrupted
+Runtime stop command dispatched
+Actual Hermes run status: cancelled
+```
+
 An earlier `gemini-2.5-flash` attempt returned Gemini HTTP 404 because that model
 is no longer available to new users. Switching to `gemini-3.5-flash-lite`
 resolved it. Provider/model selection is in Hermes config, not in the platform
@@ -245,8 +255,8 @@ returned `degraded` immediately after restart, then the homologation group passe
 lost acknowledgement, and uncertain-outcome reconciliation are covered by the
 Control Plane test suite.
 
-Non-cooperation, active-execution restart, timeout behavior, approvals, and
-exhaustive runtime workload log inspection remain unverified.
+Non-cooperation, restart during an active execution, approvals, and exhaustive
+runtime workload log inspection remain unverified.
 
 The group is skipped unless `TEST_HERMES_URL`, `TEST_HERMES_API_KEY`, and
 `TEST_HERMES_PROVIDER_KEY` are set. `make hermes-test` fails fast instead of
@@ -282,8 +292,7 @@ evidence, and Hermes homologation is not RabbitMQ validation evidence.
 
 ## Follow-ups
 
-1. Exercise restart during an active execution, non-cooperation, and actual
-   Hermes timeout behavior.
+1. Exercise restart during an active execution and non-cooperation.
 2. Exercise approval/clarification support and only then enable the approval
    capability.
 3. Update this record and the in-code homologation capability entries only with
