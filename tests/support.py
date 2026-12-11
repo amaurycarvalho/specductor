@@ -10,7 +10,9 @@ from specductor.domain.authorization import (
     AuthorizationOutcome,
     ExecutionAuthorizationDecision,
 )
+from specductor.domain.execution import DispatchEnvelope, PlatformEventType, map_runtime_event
 from specductor.domain.ids import new_uuid7
+from specductor.integration.orchestration import RuntimeEvent, TranslatedDispatch
 
 ALLOWED_CAPABILITIES = frozenset({"repo.read"})
 
@@ -55,3 +57,50 @@ class AllowAllExecutionAuthorizer:
             decision_id=new_uuid7(),
             correlation_id=correlation_id or new_uuid7(),
         )
+
+
+class RecordingOrchestrationAdapter:
+    """A test-only adapter double that records calls without runtime acceptance."""
+
+    def __init__(self) -> None:
+        self.translated: list[DispatchEnvelope] = []
+        self.dispatched: list[DispatchEnvelope] = []
+        self.cancelled: list[tuple[object, int]] = []
+        self.events: list[RuntimeEvent] = []
+        self.approvals: list[tuple[object, int, str]] = []
+        self.recoveries: list[tuple[object, int]] = []
+
+    def translate_dispatch(self, envelope: DispatchEnvelope) -> TranslatedDispatch:
+        self.translated.append(envelope)
+        return TranslatedDispatch(
+            runtime="recording",
+            runtime_version="test-only",
+            execution_id=envelope.execution_id,
+            attempt=envelope.attempt,
+            workspace_reference=envelope.workspace_reference,
+            requested_operation=envelope.requested_operation,
+            objective=envelope.objective,
+            specification_reference=envelope.specification_reference,
+            authorized_capabilities=envelope.authorized_capabilities,
+            approval_requirements=envelope.approval_requirements,
+            correlation_id=envelope.correlation_id,
+            tracing_id=envelope.tracing_id,
+        )
+
+    def dispatch(self, envelope: DispatchEnvelope) -> None:
+        self.dispatched.append(envelope)
+
+    def cancel(self, execution_id: object, attempt: int) -> None:
+        self.cancelled.append((execution_id, attempt))
+
+    def request_approval(self, execution_id: object, attempt: int, operation: str) -> None:
+        self.approvals.append((execution_id, attempt, operation))
+
+    def deliver_event(self, event: RuntimeEvent) -> None:
+        self.events.append(event)
+
+    def recover(self, execution_id: object, attempt: int) -> None:
+        self.recoveries.append((execution_id, attempt))
+
+    def translate_event(self, event: RuntimeEvent) -> PlatformEventType | None:
+        return map_runtime_event(event.name)

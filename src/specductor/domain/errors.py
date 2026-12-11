@@ -206,6 +206,28 @@ class MissingExecutionEventSequenceError(DomainError):
         self.event_name = event_name
 
 
+class UnsupportedRuntimeCapabilityError(DomainError):
+    """Raised when a runtime capability is not homologated for the pinned version."""
+
+    def __init__(self, runtime: str, runtime_version: str, capability: str) -> None:
+        super().__init__(
+            f"Runtime capability is not homologated: "
+            f"runtime={runtime!r}, version={runtime_version!r}, capability={capability!r}"
+        )
+        self.runtime = runtime
+        self.runtime_version = runtime_version
+        self.capability = capability
+
+    @property
+    def diagnostic_context(self) -> dict[str, str]:
+        """Return non-secret context suitable for logs and audit metadata."""
+        return {
+            "runtime": self.runtime,
+            "runtime_version": self.runtime_version,
+            "capability": self.capability,
+        }
+
+
 class ExecutionNotEligibleError(DomainError):
     """Raised when project state does not permit a new execution."""
 

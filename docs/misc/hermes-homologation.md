@@ -19,6 +19,7 @@ treated as verified behavior.
 
 | Capability | Verified | Evidence |
 | --- | --- | --- |
+| Dispatch | No | Runtime dispatch has not been verified against a running runtime. |
 | Protocol compatibility | No | No pinned Hermes runtime is available in this environment. |
 | Authentication | No | Authentication behavior has not been verified against a running runtime. |
 | Session behavior | No | Session creation and resumption have not been verified. |
