@@ -46,7 +46,7 @@
 
 - [ ] 7.1 Instrument execution request, dispatch, state-count, duration, queue and dispatch latency, stale detection, reconciliation, retry and recovery, and handoff outcome metrics; verify only bounded attributes are emitted.
 - [ ] 7.2 Instrument orchestration adapter dispatch and response spans and Hermes response latency and failure-category metrics; verify the Control Plane reports only observed handoff behavior and does not claim runtime-internal visibility.
-- [ ] 7.3 Verify orchestration satisfies its existing messaging observability requirement through the shared conventions without duplicating or redefining its domain-specific measurements.
+- [ ] 7.3 Verify the messaging observability work transferred from `add-control-plane-orchestration` task `6.9` satisfies orchestration's existing requirement through the shared conventions: broker availability, queue depth, publication and consumer failures, retry counts, dead-letter volume, Outbox backlog, Inbox status, processing latency, stale executions, reconciliation activity, and correlation identifiers without secrets; verify an execution can be traced end to end without duplicating orchestration-owned measurements.
 
 ## 8. Structured logs, redaction, and audit separation
 
